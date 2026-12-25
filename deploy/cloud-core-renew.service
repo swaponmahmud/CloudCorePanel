@@ -1,0 +1,11 @@
+[Unit]
+Description=Renew Cloud Core Panel website certificates
+Wants=network-online.target
+After=network-online.target nginx.service
+
+[Service]
+Type=oneshot
+UMask=0022
+ExecStart=/usr/bin/flock -w 180 /run/cloud-core-panel.lock /usr/bin/certbot renew --non-interactive --quiet --config-dir /etc/cloud-core-certs --work-dir /var/lib/cloud-core-certbot --logs-dir /var/log/cloud-core-certbot --deploy-hook /usr/local/lib/cloud-core-panel/renew-nginx
+ExecStartPost=/usr/bin/flock -w 180 /run/cloud-core-panel.lock /usr/local/lib/cloud-core-panel/renew-nginx --pending
+TimeoutStartSec=1h

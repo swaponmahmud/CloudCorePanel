@@ -1,0 +1,18 @@
+[Unit]
+Description=Process pending Cloud Core website certificates
+Wants=network-online.target
+After=network-online.target nginx.service cloud-core-renew.service
+ConditionPathExists=/var/lib/cloud-core-panel/panel.sqlite
+
+[Service]
+Type=oneshot
+# The worker uses the panel's existing sudo rule for its fixed management helper.
+# Keep its credentials separate from the database and backup services.
+User=ccpanel
+Group=ccpanel
+UMask=0077
+Environment=CCP_DATA=/var/lib/cloud-core-panel
+Environment=CCP_MANAGE=1
+Environment=CCP_PYTHON=/usr/bin/python3
+ExecStart=/usr/bin/php /opt/cloud-core-panel/auto-ssl-worker.php --due
+TimeoutStartSec=15min

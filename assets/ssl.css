@@ -1,0 +1,33 @@
+.ccp-ssl .block-top,.ccp-ssl h2{flex-wrap:wrap}
+.ccp-ssl .input{max-width:300px}
+.ccp-ssl details{font-size:12.5px;border-top:1px solid var(--border);padding-top:15px}
+.ccp-ssl summary{font-weight:600;cursor:pointer}
+.ccp-ssl ol{color:var(--muted);line-height:1.7;padding-left:20px;margin-bottom:0}
+.ccp-ssl ol a,.ccp-ssl-form a{font-weight:550;color:var(--blue);text-decoration:underline;text-underline-offset:2px}
+.ccp-ssl .sheet td:first-child{white-space:normal;overflow-wrap:anywhere;min-width:150px}
+.ccp-ssl-name{font-weight:650;overflow-wrap:anywhere}
+.ccp-ssl-form .form-actions{flex-wrap:wrap}
+.ccp-ssl .block-top>.row{min-width:0}
+.ccp-ssl .row .input{flex:1 1 140px;min-width:110px}
+.ccp-ssl .sheet td:last-child .row{gap:6px;max-width:310px;min-width:134px}
+.ccp-ssl .sheet td small{display:block;padding-top:4px}
+.ccp-ssl .sheet .ccp-ssl-job{min-width:154px;max-width:270px;white-space:normal;overflow-wrap:anywhere}
+.ccp-ssl-defaults,.ccp-ssl-options{padding:12px 14px;background:var(--soft);border:1px solid var(--border);border-radius:9px;font-size:12px}
+.ccp-ssl-defaults{display:flex;gap:8px 20px;flex-wrap:wrap;color:var(--muted)}
+.ccp-ssl-defaults span:first-child{font-weight:600;color:var(--text);overflow-wrap:anywhere}
+.ccp-ssl-options,.ccp-ssl-options [data-ssl-on],.ccp-ssl-alerts{display:grid;gap:8px}
+.ccp-ssl-form input[type=checkbox]{margin:0 4px 0 0;accent-color:var(--blue);vertical-align:middle}
+.ccp-ssl .tag.ccp-ssl-warn{background:color-mix(in srgb,#f79009 12%,var(--surface));color:color-mix(in srgb,#f79009 58%,var(--text))}
+.ccp-ssl .ccp-ssl-expiring{color:#d2555a}
+.ccp-ssl-alerts,.ccp-ssl-form p,.ccp-ssl details{overflow-wrap:anywhere}
+.ccp-ssl-alerts{max-height:185px;overflow:auto}
+@media(max-width:700px){
+    .ccp-ssl .sheet,.ccp-ssl .sheet tbody{display:block}
+    .ccp-ssl .sheet thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+    .ccp-ssl .sheet tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));padding:14px 16px;gap:10px;border-top:1px solid var(--border)}
+    .ccp-ssl .sheet td{padding:0;border:0;white-space:normal}
+    .ccp-ssl .sheet td:first-child,.ccp-ssl .sheet td:last-child,.ccp-ssl .sheet .ccp-ssl-job{grid-column:1/-1;max-width:none}
+    .ccp-ssl .sheet .ccp-ssl-job:before{content:"Auto SSL";font-size:11px;color:var(--muted);margin-right:8px}
+    .ccp-ssl .sheet td:last-child .row{max-width:none}
+}
+

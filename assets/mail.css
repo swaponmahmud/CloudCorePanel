@@ -1,0 +1,13 @@
+.ccp-mail .block-top,.ccp-mail h2{flex-wrap:wrap}
+.ccp-mail .input{max-width:300px}
+.ccp-mail .tag,.ccp-mail-address{overflow-wrap:anywhere}
+.ccp-mail details{font-size:12.5px;border-top:1px solid var(--border);padding-top:15px}
+.ccp-mail details ol{color:var(--muted);line-height:1.7;padding-left:20px}
+.ccp-mail summary{cursor:pointer;font-weight:600}
+.ccp-mail details a{color:var(--blue);font-weight:550}
+.ccp-mail details a:hover{text-decoration:underline}
+.ccp-mail .sheet td:first-child{white-space:normal;overflow-wrap:anywhere;min-width:165px}
+.ccp-mail .sheet td:last-child{min-width:165px}
+.ccp-mail .sheet td:last-child .row{gap:6px}
+.ccp-mail .sheet small{white-space:normal}
+

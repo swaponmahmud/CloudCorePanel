@@ -1,0 +1,11 @@
+[Unit]
+Description=Check pending Cloud Core website certificates every minute
+
+[Timer]
+OnBootSec=45s
+OnUnitInactiveSec=60s
+AccuracySec=5s
+Unit=cloud-core-autossl.service
+
+[Install]
+WantedBy=timers.target

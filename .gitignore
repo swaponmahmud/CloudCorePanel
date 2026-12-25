@@ -1,0 +1,37 @@
+# Panel runtime data and private configuration
+.env
+.env.*
+!.env.example
+.panel-data/
+CloudCorePanel/
+workspace/
+sessions/
+backups/
+site-backups/
+hosting-databases/
+repositories/
+*.sqlite*
+*.db
+*.sql
+*.sql.gz
+*.log
+*.pem
+*.key
+*.p12
+*.pfx
+*.zip
+*.tar.gz
+*.bak
+*.local
+
+# Local tools and caches
+/agent/tmp*/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+node_modules/
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db

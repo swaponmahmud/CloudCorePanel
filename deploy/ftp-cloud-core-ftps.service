@@ -1,0 +1,16 @@
+[Unit]
+Description=Cloud Core virtual FTPS accounts
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=/usr/sbin/pure-ftpd -S 2121 -p 42000:42049 -g /run/cloud-core-ftps.pid -l puredb:/var/lib/cloud-core-ftps/users.pdb -2 /etc/ssl/private/cloud-core-ftps.pem -Y 3 -E -A -H -R -U 177:077 -u 100 -C 5 -c 24
+Restart=on-failure
+RestartSec=5s
+UMask=0077
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target

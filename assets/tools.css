@@ -1,0 +1,2 @@
+.site-select{display:flex;align-items:center;gap:10px;min-width:0;max-width:100%}
+.git-source{max-height:60vh;overflow:auto;white-space:pre-wrap;word-break:break-word;background:var(--soft);color:var(--text);padding:15px;border-radius:10px;font:13px/1.6 Consolas,monospace}

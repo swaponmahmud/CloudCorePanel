@@ -1,0 +1,19 @@
+[Unit]
+Description=Cloud Core managed website and MariaDB backup
+After=mariadb.service
+ConditionPathExists=/var/lib/cloud-core-panel/panel.sqlite
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I -B /usr/local/lib/cloud-core-panel/ccp_live_backup.py
+UMask=0077
+TimeoutStartSec=2h
+PrivateTmp=true
+PrivateDevices=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/var/backups
+# SQLite may need access to shared memory for its read-only WAL connection.
+ReadWritePaths=/var/lib/cloud-core-panel
+RestrictAddressFamilies=AF_UNIX
+NoNewPrivileges=true

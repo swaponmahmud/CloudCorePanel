@@ -1,0 +1,11 @@
+[Unit]
+Description=Check Cloud Core Panel certificate renewals twice daily
+
+[Timer]
+OnCalendar=*-*-* 00,12:00:00
+RandomizedDelaySec=2h
+Persistent=true
+Unit=cloud-core-renew.service
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,30 @@
+# Adapt paths and server name. Use a dedicated PHP-FPM pool running as ccpanel.
+# Keep the admin endpoint restricted to your administrative network.
+server {
+    listen 443 ssl;
+    server_name panel.example.test;
+    root /opt/cloud-core-panel;
+    ssl_certificate /etc/ssl/panel/fullchain.pem;
+    ssl_certificate_key /etc/ssl/panel/privkey.pem;
+    client_max_body_size 10m;
+    autoindex off;
+    allow 127.0.0.1;
+    allow ::1;
+    # Add a trusted administration network here before using a remote browser.
+    deny all;
+    location = / { rewrite ^ /index.php last; }
+    location = /index.php {
+        include fastcgi_params;
+        fastcgi_param SCRIPT_FILENAME $document_root/index.php;
+        fastcgi_param HTTPS on;
+        fastcgi_param CCP_HOST panel.example.test;
+        fastcgi_param CCP_DATA /var/lib/cloud-core-panel;
+        fastcgi_read_timeout 210s;
+        fastcgi_pass unix:/run/php/ccpanel.sock;
+    }
+    location ~ ^/assets/[a-zA-Z0-9_.-]+\.(js|css|woff2|svg|txt)$ {
+        try_files $uri =404;
+        add_header X-Content-Type-Options nosniff always;
+    }
+    location / { return 404; }
+}

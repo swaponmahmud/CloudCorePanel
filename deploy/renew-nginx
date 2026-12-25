@@ -1,0 +1,13 @@
+#!/bin/sh
+set -eu
+# Certbot can exit successfully after a failed deploy hook. Leave a durable
+# signal until a validated reload succeeds. The service retries under its lock.
+pending=/var/lib/cloud-core-certbot/.nginx-reload-needed
+case "${1-}" in
+    '') : > "$pending" ;;
+    --pending) [ -e "$pending" ] || exit 0 ;;
+    *) exit 2 ;;
+esac
+/usr/sbin/nginx -t
+/usr/bin/systemctl --no-ask-password reload nginx.service
+/usr/bin/rm -f -- "$pending"

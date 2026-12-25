@@ -1,0 +1,21 @@
+.ftps .block-top{flex-wrap:wrap}
+.ftps .ftps-info{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-radius:10px;gap:15px;padding:15px;background:var(--soft)}
+.ftps .ftps-info b,.ftps td small{display:block;margin-top:3px}
+.ftps details summary{color:var(--blue);font-weight:590}
+.ftps details p,.ftps ol{margin-top:10px;line-height:1.75;overflow-wrap:anywhere}
+.ftps ol{padding-left:20px;margin-bottom:0}
+.ftps .sheet-tools .input{width:min(100%,215px)}
+.ftps .sheet td:first-child,.ftps-form strong{overflow-wrap:anywhere;white-space:normal}
+.ftps td:last-child>.row{gap:6px}
+.ftps .ftps-empty{align-items:center;text-align:center;gap:10px;padding:32px 15px;border-top:1px solid var(--border)}
+.ftps .ftps-empty p{max-width:420px}
+.ftps .sheet-wrap{border-radius:0 0 var(--radius) var(--radius)}
+@media(max-width:820px){
+    .ftps .ftps-info{grid-template-columns:repeat(2,minmax(0,1fr))}
+    .ftps .sheet-tools .row,.ftps .sheet-tools .input{width:100%}
+    .ftps .sheet-tools .input{max-width:none}
+    .ftps .sheet,.ftps .sheet tbody,.ftps .sheet tr,.ftps .sheet td{display:block}
+    .ftps .sheet thead{display:none}
+    .ftps .sheet tr{border-top:1px solid var(--border);padding:12px 15px}
+    .ftps .sheet td{border:none;padding:3px 0;white-space:normal}
+}

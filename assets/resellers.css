@@ -1,0 +1,11 @@
+.rp-portal{width:min(1020px,94%);margin:28px auto}
+.rp-head{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;padding:19px 21px}
+.rp-title{padding:32px 0 18px}
+.rp-head p{margin-top:5px}
+.rp-head progress{width:min(41vw,260px);accent-color:var(--blue)}
+.rp-wrap .surface,.rp-portal .surface{overflow:hidden}
+.rp-empty{padding:30px 20px;border-top:1px solid var(--border);color:var(--muted);text-align:center}
+.rp-zone .sheet .rp-value{min-width:140px;max-width:260px;white-space:normal;overflow-wrap:anywhere}
+.stack .rp-code{min-height:min(44vh,400px);resize:vertical;line-height:1.6;font-family:Consolas,monospace;font-size:14px}
+.rp-wrap .sheet td:last-child .row{flex-wrap:wrap}
+@media(max-width:620px){.rp-portal{margin:12px auto}.rp-head{padding:15px}.rp-title{padding:22px 0 14px}.rp-wrap .sheet td:last-child{min-width:145px}.rp-portal .row{flex-wrap:wrap}}
