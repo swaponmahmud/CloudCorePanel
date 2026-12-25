@@ -37,6 +37,22 @@ sha256sum /etc/nginx/conf.d/ccp-ci.conf /etc/nginx/nginx.conf > /root/ccp-ci/ori
 if [[ -e /etc/nginx/sites-enabled/default ]]; then
     sha256sum /etc/nginx/sites-enabled/default >> /root/ccp-ci/original.sha256
 fi
+
+# The runner has Ubuntu MySQL packages but no active service. Use an entirely
+# separate test datadir, local socket authentication and no TCP listeners.
+mysql_fixture=0
+if [[ -x /usr/sbin/mysqld && ! -e /run/mysqld/mysqld.sock ]] && ! systemctl is-active --quiet mysql.service; then
+    mysql_fixture=1
+    dir=$(mktemp -d /var/lib/ccp-ci-mysql.XXXXXXXX)
+    chown mysql:mysql "$dir"
+    if [[ ! -d /run/mysqld ]]; then install -d -o mysql -g mysql /run/mysqld; fi
+    mysql_opts=(--no-defaults --user=mysql --datadir="$dir" --log-error="$dir/test.log")
+    /usr/sbin/mysqld "${mysql_opts[@]}" --initialize-insecure
+    /usr/sbin/mysqld "${mysql_opts[@]}" --daemonize --skip-networking --mysqlx=OFF \
+        --socket=/run/mysqld/mysqld.sock --pid-file="$dir/test.pid" --secure-file-priv=NULL
+    sql=(/usr/bin/mysql --no-defaults --protocol=socket --socket=/run/mysqld/mysqld.sock --user=root -N -B)
+    "${sql[@]}" -e 'CREATE DATABASE existing_app; CREATE TABLE existing_app.inventory(id INT); INSERT INTO existing_app.inventory VALUES (42);'
+fi
 features=(--app-users --apps --store)
 bash deploy/install-ubuntu.sh --dry-run "${features[@]}" | tee /root/ccp-ci/plan
 grep -F 'Web: reuse' /root/ccp-ci/plan
@@ -44,6 +60,12 @@ test ! -e /etc/cloud-core-panel
 umask 077
 { printf 'ciadmin\n'; openssl rand -hex 8; } > /root/ccp-ci/test-admin
 bash deploy/install-ubuntu.sh --install "${features[@]}" --admin-file /root/ccp-ci/test-admin
+
+if (( mysql_fixture )); then
+    [[ $("${sql[@]}" -e 'SELECT id FROM existing_app.inventory') == 42 ]]
+    [[ $("${sql[@]}" -e "SELECT COUNT(*) FROM mysql.user WHERE User='ccp_service' AND Host='localhost' AND Create_user_priv='N'") == 1 ]]
+    echo 'Reused MySQL over local socket, kept application data and restricted grants.'
+fi
 sha256sum -c /root/ccp-ci/original.sha256
 check_site
 systemctl is-active nginx.service cloud-core-web.service cloud-core-panel.service

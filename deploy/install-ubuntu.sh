@@ -113,9 +113,6 @@ done
 installed() {
     [[ $(dpkg-query -W -f='${db:Status-Status}' "$1" 2>/dev/null || :) == installed ]]
 }
-available_service() {
-    systemctl is-active --quiet "$1" || systemctl is-enabled --quiet "$1" 2>/dev/null
-}
 has_data() {
     [[ -d $1 ]] && [[ -n $(find "$1" -mindepth 1 -maxdepth 1 -print -quit) ]]
 }
@@ -132,7 +129,7 @@ if installed nginx || installed nginx-common || [[ -e /usr/sbin/nginx || -f /etc
 fi
 if grep -E ':(80|443)[[:space:]]' <<<"$listeners" | grep -v '"nginx"' >/dev/null; then
     web=private
-elif [[ $web == reuse && -x /usr/sbin/nginx ]] && ! available_service nginx.service; then
+elif [[ $web == reuse ]] && ! systemctl is-active --quiet nginx.service; then
     # Do not publish an intentionally disabled server's sites.
     web=private
 fi
@@ -146,6 +143,8 @@ had_nginx=0
 if installed nginx-common || [[ -f /etc/nginx/nginx.conf ]]; then had_nginx=1; fi
 had_default=0
 if [[ -e /etc/nginx/sites-enabled/default || -L /etc/nginx/sites-enabled/default ]]; then had_default=1; fi
+had_fpm=0
+if installed "php$php-fpm" || [[ -e /etc/php/$php/fpm/php-fpm.conf ]]; then had_fpm=1; fi
 had_pma=0
 if installed phpmyadmin || [[ -e /etc/phpmyadmin/config.inc.php ]]; then had_pma=1; fi
 
@@ -371,9 +370,6 @@ MYSQL
     probe_db
     (( db_ready )) || fail 'Could not initialize the new MariaDB socket.'
 elif [[ $db != external ]]; then
-    if [[ ! -S $socket ]] && systemctl is-enabled --quiet "$db_unit"; then
-        systemctl start "$db_unit" || say "Existing $db_unit was unable to start. Continuing with SQLite."
-    fi
     probe_db
 fi
 if (( db_ready )); then
@@ -580,6 +576,27 @@ fi
 
 # A separate master uses the installed binary, private PID, sockets and temp
 # paths. No shared www-data worker can connect directly to the admin pool.
+cat > "$config/private-fastcgi" <<'FASTCGI'
+fastcgi_param QUERY_STRING $query_string;
+fastcgi_param REQUEST_METHOD $request_method;
+fastcgi_param CONTENT_TYPE $content_type;
+fastcgi_param CONTENT_LENGTH $content_length;
+fastcgi_param SCRIPT_NAME $fastcgi_script_name;
+fastcgi_param REQUEST_URI $request_uri;
+fastcgi_param DOCUMENT_URI $document_uri;
+fastcgi_param DOCUMENT_ROOT $document_root;
+fastcgi_param SERVER_PROTOCOL $server_protocol;
+fastcgi_param REQUEST_SCHEME $scheme;
+fastcgi_param GATEWAY_INTERFACE CGI/1.1;
+fastcgi_param SERVER_SOFTWARE nginx;
+fastcgi_param REMOTE_ADDR $remote_addr;
+fastcgi_param REMOTE_PORT $remote_port;
+fastcgi_param SERVER_ADDR $server_addr;
+fastcgi_param SERVER_PORT $server_port;
+fastcgi_param SERVER_NAME $server_name;
+fastcgi_param REDIRECT_STATUS 200;
+fastcgi_param HTTP_PROXY "";
+FASTCGI
 cat > "$config/private-nginx.conf" <<'NGINX'
 user ccpweb;
 pid /run/cloud-core-web/nginx.pid;
@@ -587,7 +604,20 @@ error_log stderr;
 worker_processes 1;
 events { worker_connections 512; }
 http {
-    include /etc/nginx/mime.types;
+    types {
+        text/css css;
+        application/javascript js;
+        image/svg+xml svg;
+        image/png png;
+        image/gif gif;
+        image/jpeg jpg jpeg;
+        image/x-icon ico;
+        font/woff woff;
+        font/woff2 woff2;
+        font/ttf ttf;
+        application/json map;
+        text/plain txt;
+    }
     default_type application/octet-stream;
     access_log off;
     server_tokens off;
@@ -605,7 +635,7 @@ server {
     autoindex off;
     location = / { rewrite ^ /index.php last; }
     location = /index.php {
-        include /etc/nginx/fastcgi_params;
+        include /etc/cloud-core-panel/private-fastcgi;
         fastcgi_param SCRIPT_FILENAME /opt/cloud-core-panel/index.php;
         fastcgi_read_timeout 390s;
         fastcgi_pass unix:/run/cloud-core-panel-fpm/ccpanel.sock;
@@ -628,7 +658,7 @@ server {
     location = / { rewrite ^ /index.php last; }
     location ~ ^/(index|url)\.php$ {
         try_files $uri =404;
-        include /etc/nginx/fastcgi_params;
+        include /etc/cloud-core-panel/private-fastcgi;
         fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;
         fastcgi_pass unix:/run/cloud-core-panel-fpm/ccpma.sock;
     }
@@ -667,7 +697,7 @@ if [[ $web != private ]]; then
     elif [[ $web == new ]]; then
         systemctl enable --now nginx.service
     elif ! systemctl is-active --quiet nginx.service; then
-        systemctl start nginx.service || web=private
+        web=private
     fi
 fi
 if [[ $web == private ]]; then
@@ -676,8 +706,10 @@ if [[ $web == private ]]; then
     touch "$config/private-web-only"
     say 'Private mode: panel and phpMyAdmin only. Public site deployment and Auto SSL are paused.'
 fi
-if ! systemctl is-active --quiet "php$php-fpm.service"; then
+if (( !had_fpm )); then
     systemctl enable --now "php$php-fpm.service"
+elif ! systemctl is-active --quiet "php$php-fpm.service"; then
+    say "The existing php$php-fpm service remains inactive. Enable a compatible pool before deploying PHP sites."
 fi
 systemctl enable --now cloud-core-panel.service cloud-core-web.service
 timers=(cloud-core-panel-backup.timer cloud-core-live-backup.timer)
@@ -692,7 +724,7 @@ if (($status["ready"] ?? false) !== true) exit(1);
     timers+=(cloud-core-autossl.timer cloud-core-renew.timer)
 fi
 systemctl enable --now "${timers[@]}"
-for unit in "php$php-fpm.service" cloud-core-panel.service cloud-core-web.service "${timers[@]}"; do
+for unit in cloud-core-panel.service cloud-core-web.service "${timers[@]}"; do
     systemctl is-active --quiet "$unit" || fail "Inactive unit: $unit"
 done
 if [[ $web != private ]]; then systemctl start cloud-core-autossl.service; fi

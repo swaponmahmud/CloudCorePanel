@@ -100,6 +100,44 @@ class Installer(unittest.TestCase):
         self.assertIn('Existing data left alone.', TEXT)
         self.assertNotIn('DROP USER', TEXT)
 
+    @unittest.skipUnless(os.name == 'posix' and shutil.which('bash'), 'Needs Bash')
+    def test_existing_host_matrix(self):
+        # Exercise the same read-only planner with synthetic package and listener data.
+        planner = TEXT[TEXT.index('listeners=$(ss -H -ltnp)'):TEXT.index('if [[ $action == --dry-run ]]')]
+        planner = planner.replace('/etc/', '/fixture-no-paths/etc/').replace('/usr/sbin/', '/fixture-no-paths/usr/sbin/')
+        planner = planner.replace('/run/mysqld/mysqld.sock', '/fixture-no-paths/db.sock')
+        setup = '''
+set -eu -o pipefail
+VERSION_ID=24.04 php=8.3 users=1 shared_users=0 store=1 apps=1 socket=/fixture-no-paths/db.sock
+say() { echo "$*"; }
+fail() { echo "$*" >&2; exit 1; }
+installed() { [[ " $pkgs " == *" $1 "* ]]; }
+has_data() { return 1; }
+systemctl() { [[ $active == yes ]]; }
+ss() { printf '%s\\n' "$ports"; }
+'''
+        def detect(packages, ports='', active='yes'):
+            env = dict(os.environ, pkgs=packages, ports=ports, active=active)
+            return subprocess.run(['bash', '-c', setup+planner], env=env, capture_output=True, text=True, timeout=5)
+        for pkgs, ports, active, expected in [
+            ('', '', 'no', 'Web: new | Database: new'),
+            ('nginx nginx-common mysql-server', '0.0.0.0:80 users:(("nginx",pid=1))\n127.0.0.1:3306 mysql', 'yes', 'Web: reuse | Database: mysql'),
+            ('nginx nginx-common phpmyadmin mariadb-server', ':::443 users:(("nginx",pid=1))', 'yes', 'Web: reuse | Database: mariadb'),
+            ('nginx nginx-common', '', 'no', 'Web: private | Database: new'),
+            ('apache2', '0.0.0.0:80 users:(("apache2",pid=1))', 'yes', 'Web: private | Database: new'),
+            ('', '127.0.0.1:3306 some-service', 'yes', 'Web: new | Database: external')
+        ]:
+            with self.subTest(expected=expected):
+                result = detect(pkgs, ports, active)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(expected, result.stdout)
+                if 'Database: mysql' in expected or 'Database: external' in expected:
+                    self.assertNotIn('mariadb-server', result.stdout)
+                    self.assertIn('App users=0', result.stdout)
+        occupied = detect('nginx', '127.0.0.1:2087 something')
+        self.assertNotEqual(occupied.returncode, 0)
+        self.assertIn('occupied', occupied.stderr)
+
     def test_database(self):
         self.assertIn('skip-networking', block('MYSQL'))
         self.assertIn('mysql:unix_socket=$socket;charset=utf8mb4', block('FPM'))
