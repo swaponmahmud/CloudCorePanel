@@ -2,6 +2,20 @@
 
 The installer targets **Ubuntu Server 22.04 or 24.04 with systemd**. Use a fresh, dedicated virtual machine. Capture a VM snapshot first and keep SSH and console access available. Existing hosting stacks, panel directories, database files, active listeners or conflicting service accounts stop the installer. Use the manual guides for an existing server. This script is a first installation, with no upgrade or uninstall mode.
 
+### Single-command installation
+
+Use a **fresh Ubuntu Server 24.04 LTS VM** with systemd, Ubuntu Universe, curl and sudo. Take a snapshot and open an interactive SSH terminal. The same installer supports Ubuntu 22.04. Keep existing aaPanel or production servers separate.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/swaponmahmud/CloudCorePanel/main/install.sh | sudo bash
+```
+
+The [bootstrap](install.sh) fetches the public v0.6.0 release at [5a76e51](https://github.com/swaponmahmud/CloudCorePanel/commit/5a76e51628294826803e40311a4d144b9e54dce9), checks the commit and installer SHA-256, then performs the host checks and full installation with `--app-users --store --apps`. This includes the global MariaDB `CREATE USER` permission described below. Missing bootstrap tools can be installed from the configured APT sources. The release needs no GitHub token. Enter the panel username and password at the terminal prompts. Use a unique 16-character password.
+
+To inspect the script first, open [install.sh](install.sh). To verify just the download on a machine with Git and CA certificates, replace `sudo bash` with `bash -s -- --verify`. For host checks only, replace it with `sudo bash -s -- --dry-run`. Dry run requires the prerequisite tools and does not install packages.
+
+On success, **skip steps 1 and 2** and continue with [the SSH tunnel](#3-connect-from-your-computer). The server panel stays on loopback port 2087 and phpMyAdmin on 2088. Authorize Auto SSL in SSL Certificates after login. After a partial installation, inspect the error and restore the pre-install snapshot before retrying.
+
 ## 1. Prepare the release
 
 Use the complete trusted release. Extract it as root under `/root/CloudCorePanel` without symlinks. The release and all its parent directories must be root-owned with no group or other write access. Keep Ubuntu's signed repositories including Universe available. The installer uses the configured APT sources, adds no keys or repositories and expects the normal Server utilities including `python3`, `openssl`, `iproute2` and `debconf`. Verify the repositories, signing keys and hooks before proceeding.

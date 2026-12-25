@@ -4,6 +4,14 @@ A hosting workspace and host monitor with one administrator and restricted resel
 
 ## Ubuntu deployment
 
+On a fresh Ubuntu Server 24.04 VM with systemd, Universe, curl and sudo, take a snapshot and run this command in an interactive SSH session.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/swaponmahmud/CloudCorePanel/main/install.sh | sudo bash
+```
+
+[Review the script](install.sh) or [check the installation options](INSTALL-UBUNTU.md#single-command-installation) first. This enables the App Store, application runtimes and local database user creation. GitHub credentials are not required. After setup, [connect through SSH](INSTALL-UBUNTU.md#3-connect-from-your-computer) and authorize Auto SSL once.
+
 Read [INSTALL-UBUNTU.md](INSTALL-UBUNTU.md) for the fresh Ubuntu Server installer, isolated panel login, MariaDB setup and private phpMyAdmin. For a walkthrough of **Deployments**, see [DEPLOYMENTS.md](DEPLOYMENTS.md). Use a disposable VM first. The installer refuses existing hosting stacks. The Windows launcher continues to run in private mode.
 
 ## Windows quick start
