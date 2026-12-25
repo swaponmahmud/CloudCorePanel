@@ -88,12 +88,15 @@ def dump_database(schema,marker,target):
     options=['--no-defaults','--protocol=socket','--socket=/run/mysqld/mysqld.sock','--user=root']
     query=("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_TYPE='BASE TABLE' AND "
            f"TABLE_SCHEMA='{schema}' AND TABLE_NAME='{marker}'")
-    result=subprocess.run(['/usr/bin/mariadb',*options,'-N','-B','-e',query],env=ENV,
+    mysql = not Path('/usr/bin/mariadb').is_file()
+    client = '/usr/bin/mysql' if mysql else '/usr/bin/mariadb'
+    dump = ['/usr/bin/mysqldump', *options, '--set-gtid-purged=OFF'] if mysql else ['/usr/bin/mariadb-dump', *options]
+    result=subprocess.run([client,*options,'-N','-B','-e',query],env=ENV,
                           stdin=subprocess.DEVNULL,capture_output=True,check=True,timeout=15)
     if result.stdout.strip()!=b'1':
         raise ValueError('No matching database marker.')
     with target.open('xb') as f:
-        subprocess.run(['/usr/bin/mariadb-dump',*options,'--single-transaction','--quick','--hex-blob',
+        subprocess.run([*dump,'--single-transaction','--quick','--hex-blob',
                         '--routines','--events','--triggers','--databases',schema],
                        stdin=subprocess.DEVNULL,stdout=f,stderr=subprocess.DEVNULL,env=ENV,check=True,timeout=1800)
         if f.tell()<100:

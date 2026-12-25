@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fresh Ubuntu hosts only. The default action validates and prints a plan.
+# Detect compatible Ubuntu services and protect panel-owned files. The default action validates and prints a plan.
 set +x
 set -Eeuo pipefail
 umask 077
@@ -11,7 +11,8 @@ usage() {
 Cloud Core Panel • Ubuntu Server 22.04 / 24.04
   sudo bash deploy/install-ubuntu.sh [--dry-run | --install] [--app-users] [--store] [--apps] [--admin-file PATH]
   --dry-run    Check the host and list proposed changes. This is the default.
-  --install    Install on a fresh host and create a panel administrator.
+  --install    Install alongside compatible packages and create an administrator.
+  --shared-app-users   With --app-users, explicitly allow global CREATE USER on a reused DB.
   --app-users  Permit application-user creation for MySQL and WordPress.
   --store      Enable signed Ubuntu packages through the panel App Store.
   --apps       Include the distribution's Node.js, Gunicorn and Python venv packages.
@@ -20,11 +21,12 @@ USAGE
 }
 fail() { printf 'Cloud Core Panel — %s\n' "$1" >&2; exit 1; }
 say() { printf '%s\n' "$1"; }
-action= users=0 store=0 apps=0 credentials=
+action= users=0 shared_users=0 store=0 apps=0 credentials=
 while (($#)); do
     case "$1" in
         --install|--dry-run) [[ -z "$action" ]] || fail 'Choose one installation mode.'; action=$1 ;;
         --app-users) users=1 ;;
+        --shared-app-users) shared_users=1 ;;
         --store) store=1 ;;
         --apps) apps=1 ;;
         --admin-file)
@@ -98,30 +100,116 @@ if [[ -n $credentials ]]; then
     [[ -f $credentials && $(stat -c '%a' -- "$credentials") =~ ^(400|600)$ && $(stat -c '%s' -- "$credentials") -le 256 ]] ||
         fail 'The administrator file must be a small regular root-owned file with mode 0400 or 0600.'
 fi
+# Reserve only panel-owned files and identities. Never adopt an old panel install.
 unused "$panel" "$helpers" "$data" "$config" "$policy" /etc/sudoers.d/cloud-core-panel /var/www/cloud-core-panel \
-    /etc/nginx /etc/apache2 /etc/phpmyadmin /var/lib/phpmyadmin /var/lib/mysql /run/mysqld /etc/mysql/mariadb.conf.d \
     /etc/cloud-core-certs /var/lib/cloud-core-{acme,certbot,store,pma,site-logs,certbot-logs} /var/log/cloud-core-{certbot,sites} /etc/cloud-core-store \
-    /var/backups/cloud-core-panel /etc/logrotate.d/cloud-core-sites \
-    "$units"/cloud-core-* /etc/php/*/fpm /run/cloud-core-panel-fpm \
-    /www/server/{panel,nginx,mysql,php,apache} /usr/local/{cpanel,psa,CyberCP,lsws,hestia,directadmin,ispconfig}
-for name in ccpanel ccpma; do
-    if getent passwd "$name" >/dev/null || getent group "$name" >/dev/null; then fail "The account $name is reserved for a new installation."; fi
+    /var/backups/cloud-core-panel /etc/logrotate.d/cloud-core-sites "$units"/cloud-core-* /run/cloud-core-panel-fpm /run/cloud-core-web \
+    /etc/nginx/conf.d/{00-cloud-core,ccpanel-*}.conf /www/server/panel /usr/local/{cpanel,psa,CyberCP,hestia,directadmin,ispconfig}
+for name in ccpanel ccpma ccpweb; do
+    if getent passwd "$name" >/dev/null || getent group "$name" >/dev/null; then fail "The account $name already exists. Check for a previous panel installation."; fi
 done
-for package in nginx apache2 mysql-server mariadb-server phpmyadmin php-fpm; do
-    if [[ $(dpkg-query -W -f='${db:Status-Status}' "$package" 2>/dev/null || :) == installed ]]; then
-        fail "Found existing package $package. Use a clean host."
+
+installed() {
+    [[ $(dpkg-query -W -f='${db:Status-Status}' "$1" 2>/dev/null || :) == installed ]]
+}
+available_service() {
+    systemctl is-active --quiet "$1" || systemctl is-enabled --quiet "$1" 2>/dev/null
+}
+has_data() {
+    [[ -d $1 ]] && [[ -n $(find "$1" -mindepth 1 -maxdepth 1 -print -quit) ]]
+}
+listeners=$(ss -H -ltnp)
+if grep -Eq ':(2087|2088)[[:space:]]' <<<"$listeners"; then
+    fail 'TCP 2087 or 2088 is occupied. The existing process was left running.'
+fi
+
+# One distro Nginx binary, separate loopback master. Keep every old vhost as-is.
+web=new
+if installed nginx || installed nginx-common || [[ -e /usr/sbin/nginx || -f /etc/nginx/nginx.conf ]] ||
+   has_data /etc/nginx/sites-enabled || has_data /etc/nginx/conf.d; then
+    web=reuse
+fi
+if grep -E ':(80|443)[[:space:]]' <<<"$listeners" | grep -v '"nginx"' >/dev/null; then
+    web=private
+elif [[ $web == reuse && -x /usr/sbin/nginx ]] && ! available_service nginx.service; then
+    # Do not publish an intentionally disabled server's sites.
+    web=private
+fi
+if [[ -x /usr/sbin/nginx ]] && ! installed nginx-common; then
+    fail 'Unmanaged /usr/sbin/nginx. APT cannot safely adopt an unowned server binary.'
+fi
+if [[ $web == new ]] && { installed apache2 || installed caddy || installed lighttpd; }; then
+    web=private
+fi
+had_nginx=0
+if installed nginx-common || [[ -f /etc/nginx/nginx.conf ]]; then had_nginx=1; fi
+had_default=0
+if [[ -e /etc/nginx/sites-enabled/default || -L /etc/nginx/sites-enabled/default ]]; then had_default=1; fi
+had_pma=0
+if installed phpmyadmin || [[ -e /etc/phpmyadmin/config.inc.php ]]; then had_pma=1; fi
+
+# Match the existing server family. Client libraries alone do not identify a server.
+db=new
+db_unit=mariadb.service
+db_bin=/usr/bin/mariadb
+db_packages=(mariadb-server mariadb-client)
+if installed mysql-server || installed mysql-server-8.0 || installed mysql-community-server; then
+    db=mysql
+    db_bin=/usr/bin/mysql
+    db_unit=mysql.service
+    db_packages=()
+    for package in mysql-server mysql-server-8.0 mysql-client mysql-client-8.0; do
+        if installed "$package"; then db_packages+=("$package"); fi
+    done
+    if ! installed mysql-community-server; then db_packages+=(mysql-client); fi
+elif installed mariadb-server || installed mariadb-server-10.6; then
+    db=mariadb
+elif [[ -e $socket || -e /usr/sbin/mysqld || -e /usr/sbin/mariadbd ]] ||
+     has_data /var/lib/mysql || grep -Eq ':3306[[:space:]]' <<<"$listeners"; then
+    # A foreign service or orphaned datadir must never receive a new server package.
+    db=external
+    db_packages=()
+fi
+db_cli=("$db_bin" --no-defaults --protocol=socket --socket="$socket" --user=root --connect-timeout=4 --batch --skip-column-names)
+db_ready=0
+probe_db() {
+    local information engine who readonly_flag accounts schemas
+    db_ready=0
+    [[ -x $db_bin && -S $socket ]] || return 0
+    information=$("${db_cli[@]}" -e "SELECT IF(VERSION() LIKE '%MariaDB%', 'mariadb', 'mysql'), CURRENT_USER(), @@read_only, (SELECT COUNT(*) FROM mysql.user WHERE LOWER(User)='ccp_service'), (SELECT COUNT(*) FROM information_schema.schemata WHERE LEFT(LOWER(schema_name),4)='ccp_')" 2>/dev/null) || return 0
+    IFS=$'\t' read -r engine who readonly_flag accounts schemas <<<"$information"
+    [[ $who == root@localhost && $readonly_flag == 0 && $accounts == 0 && $schemas == 0 ]] || return 0
+    [[ $engine == "$db" || ( $db == new && $engine == mariadb ) ]] || return 0
+    if [[ $engine == mysql ]]; then
+        [[ $("${db_cli[@]}" -e 'SELECT @@global.partial_revokes' 2>/dev/null) == 0 ]] || return 0
     fi
-done
-listeners=$(ss -H -ltn)
-if grep -Eq ':(80|443|2087|2088|3306)[[:space:]]' <<<"$listeners"; then fail 'A required TCP port is in use.'; fi
-packages=(nginx mariadb-server mariadb-client phpmyadmin certbot bind9-dnsutils iproute2 sudo logrotate ca-certificates openssl curl git util-linux
+    db_ready=1
+}
+if [[ $db != new ]]; then
+    if [[ $db != external ]]; then probe_db; fi
+    if (( users && !shared_users )); then
+        say 'Shared database: keeping global CREATE USER off. Existing users and databases stay outside panel management.'
+        users=0
+    fi
+fi
+
+packages=(nginx "${db_packages[@]}" phpmyadmin certbot bind9-dnsutils iproute2 sudo logrotate ca-certificates openssl curl git util-linux
           "php$php"-{cli,fpm,sqlite3,mysql,curl,gd,intl,mbstring,xml,zip})
 if ((store)); then packages+=(python3-apt); fi
 if ((apps)); then packages+=(nodejs gunicorn python3-venv); fi
-say "Fresh Ubuntu $VERSION_ID · PHP $php · $panel"
-say "Packages from configured repositories: ${packages[*]}"
-say "Private endpoints 127.0.0.1:2087 and localhost:2088. Website listeners 80/443. MariaDB Unix socket only."
-say "Local accounts ccpanel and ccpma, restricted sudo helper, Auto SSL queue, renewal and backup timers."
+keep=()
+add=()
+for package in "${packages[@]}"; do
+    if installed "$package"; then keep+=("$package"); else add+=("$package"); fi
+done
+say "Ubuntu $VERSION_ID | PHP $php | Web: $web | Database: $db"
+say "Reuse / update from configured APT sources: ${keep[*]:-none}"
+say "Install missing packages: ${add[*]:-none}"
+say "Panel and phpMyAdmin: 127.0.0.1:2087 and 127.0.0.1:2088. Existing public sites and database listeners are preserved."
+if [[ $db != new && $db_ready == 0 ]]; then
+    say 'No safe administrative socket or reserved ccp_ namespace available. SQLite will work without taking over the database.'
+fi
+if [[ $web == private ]]; then say 'Public web ports have another owner or Nginx is disabled. Installing private panel endpoints only.'; fi
 say "App users=$users   App Store=$store   Application runtimes=$apps"
 if [[ $action == --dry-run ]]; then
     say 'Host checks passed. No changes made. Package availability is checked after APT refresh during installation.'
@@ -171,30 +259,52 @@ flock -n 9 || fail 'An installation is already in progress.'
 unused "$config" "$policy"
 trap cleanup EXIT
 export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l
+# Snapshot configuration only. This does not replace an external database backup.
+save_paths=()
+for path in nginx apache2 mysql php phpmyadmin; do
+    if [[ -e /etc/$path || -L /etc/$path ]]; then save_paths+=("$path"); fi
+done
+if (( ${#save_paths[@]} )); then
+    snapshot=$(mktemp -d /var/backups/ccp-preinstall.XXXXXXXXXXXX)
+    tar -C /etc -czf "$snapshot/etc.tar.gz" -- "${save_paths[@]}"
+    dpkg-query -W > "$snapshot/packages.tsv"
+    say "Root-only configuration backup: $snapshot"
+fi
 apt-get update -o APT::Update::Error-Mode=any
 plan=$(apt-get -s --no-install-recommends --no-remove install "${packages[@]}")
-if grep -Eq '^(Remv |Inst (apache2|mysql-server|mysql-community-server|lighttpd|caddy)([ :]|$))' <<<"$plan"; then
-    fail 'The proposed APT transaction would replace software or install a conflicting stack.'
+if grep -Eq '^Remv ' <<<"$plan"; then fail 'APT requested a removal. Check the package sources.'; fi
+if [[ $db != mysql ]] && grep -Eq '^Inst mysql-(community-)?server([ :.-]|$)' <<<"$plan"; then
+    fail 'APT selected an unexpected MySQL server.'
 fi
+if [[ $db != new && $db != mariadb ]] && grep -Eq '^Inst mariadb-server([ :.-]|$)' <<<"$plan"; then
+    fail 'APT selected an unexpected MariaDB server.'
+fi
+for package in apache2 lighttpd caddy; do
+    if ! installed "$package" && grep -Eq "^Inst $package([ :]|$)" <<<"$plan"; then
+        fail "APT would introduce a second web stack ($package)."
+    fi
+done
 install -d -o root -g root -m 0700 "$config"
 # Prevent package post-install hooks from opening stock network listeners.
-printf '#!/bin/sh\n# Cloud Core Panel fresh setup\nexit 101\n' > "$config/no-start"
+printf '#!/bin/sh\n# Cloud Core Panel package setup\nexit 101\n' > "$config/no-start"
 chmod 0755 "$config/no-start"
 unused "$policy"
 install -o root -g root -m 0755 "$config/no-start" "$policy"
 policy_ours=1
+if (( !had_pma )); then
 debconf-set-selections <<'DEBCONF'
 phpmyadmin phpmyadmin/dbconfig-install boolean false
 phpmyadmin phpmyadmin/reconfigure-webserver multiselect
 DEBCONF
-(umask 022; apt-get -y --no-install-recommends --no-remove install "${packages[@]}")
+fi
+(umask 022; apt-get -y -o Dpkg::Options::=--force-confold --no-install-recommends --no-remove install "${packages[@]}")
 restore_policy
 unused "$policy"
-[[ -f /usr/share/phpmyadmin/index.php && -d /etc/phpmyadmin/conf.d && -d /etc/nginx/conf.d && -d $phpdir ]] ||
+[[ -f /usr/share/phpmyadmin/index.php && -d /etc/phpmyadmin && ! -L /etc/phpmyadmin && -d /etc/nginx/conf.d && -d $phpdir ]] ||
     fail 'Unexpected package layout. Check the Ubuntu repositories.'
-for path in /etc/nginx/conf.d /etc/sudoers.d "$phpdir" /etc/mysql/mariadb.conf.d /usr/bin/certbot; do trusted "$path"; done
+for path in /etc/nginx/conf.d /etc/sudoers.d "$phpdir" /usr/bin/certbot; do trusted "$path"; done
 [[ -x /usr/bin/dig && -x /usr/sbin/ip ]] || fail 'Auto SSL requires dig and ip from the Ubuntu packages.'
-for name in ccpanel ccpma; do
+for name in ccpanel ccpma ccpweb; do
     adduser --system --group --no-create-home --home /nonexistent --shell /usr/sbin/nologin "$name"
 done
 install -d -o root -g root -m 0755 "$panel" "$panel"/{assets,modules,agent} "$helpers" /var/www/cloud-core-panel
@@ -243,19 +353,30 @@ visudo -cf "$config/sudoers"
 install -o root -g root -m 0440 "$config/sudoers" /etc/sudoers.d/cloud-core-panel
 visudo -c
 
-# Local socket only. Never supply root credentials to the web process.
-unused /etc/mysql/mariadb.conf.d/99-cloud-core.cnf
-cat > /etc/mysql/mariadb.conf.d/99-cloud-core.cnf <<'MYSQL'
+# Reuse the local DB server in place without changing root authentication, grants
+# of old users, TCP bindings or an existing application's connection policy.
+if [[ $db == new ]]; then
+    trusted /etc/mysql/mariadb.conf.d
+    unused /etc/mysql/mariadb.conf.d/99-cloud-core.cnf
+    cat > /etc/mysql/mariadb.conf.d/99-cloud-core.cnf <<'MYSQL'
 [mysqld]
 skip-networking
 local-infile=0
 MYSQL
-chmod 0644 /etc/mysql/mariadb.conf.d/99-cloud-core.cnf
-systemctl enable --now mariadb.service
-db_secret=$(openssl rand -hex 32)
-db_cli=(/usr/bin/mariadb --no-defaults --protocol=socket --socket="$socket" --user=root --batch --skip-column-names)
-[[ $("${db_cli[@]}" -e 'SELECT @@skip_networking') == 1 ]] || fail 'MariaDB is not isolated to the local socket.'
-# A quoted heredoc preserves the backslash escaping the literal underscore.
+    chmod 0644 /etc/mysql/mariadb.conf.d/99-cloud-core.cnf
+    systemctl enable --now mariadb.service
+    [[ $("${db_cli[@]}" -e 'SELECT @@skip_networking') == 1 ]] || fail 'MariaDB is not isolated to the local socket.'
+    probe_db
+    (( db_ready )) || fail 'Could not initialize the new MariaDB socket.'
+elif [[ $db != external ]]; then
+    if [[ ! -S $socket ]] && systemctl is-enabled --quiet "$db_unit"; then
+        systemctl start "$db_unit" || say "Existing $db_unit was unable to start. Continuing with SQLite."
+    fi
+    probe_db
+fi
+if (( db_ready )); then
+    db_secret="Aa7!$(openssl rand -hex 30)"
+    # A quoted heredoc preserves the backslash escaping the literal underscore.
 printf "CREATE USER 'ccp_service'@'localhost' IDENTIFIED BY '%s';\n" "$db_secret" | "${db_cli[@]}"
 if ((users)); then
     "${db_cli[@]}" <<'SQL'
@@ -275,6 +396,11 @@ putenv("CCP_MYSQL_USER=ccp_service");
 putenv("CCP_MYSQL_PASSWORD=".trim(fgets(STDIN)));
 if (ccp_mysql_connect()->query("SELECT CURRENT_USER()")->fetchColumn() !== "ccp_service@localhost") exit(1);
 '
+else
+    say 'Database provisioning skipped: existing socket, root access or ccp_ namespace not available. Existing data left alone.'
+    db_secret=''
+    users=0
+fi
 
 # Keep the management master separate from the PHP-FPM service it manages.
 install -d -o root -g ccpanel -m 2750 /var/lib/cloud-core-site-logs
@@ -303,7 +429,7 @@ daemonize = no
 user = ccpanel
 group = ccpanel
 listen = /run/cloud-core-panel-fpm/ccpanel.sock
-listen.owner = www-data
+listen.owner = ccpweb
 listen.group = www-data
 listen.mode = 0600
 pm = ondemand
@@ -332,14 +458,24 @@ env[CCP_MYSQL_APP_USERS] = $users
 env[CCP_PHPMYADMIN_URL] = "http://localhost:2088/"
 FPM
 unset db_secret
+if (( !db_ready )); then
+    sed -i '/^env\[CCP_MYSQL/d' "$config/panel-fpm.conf"
+fi
+db_after=''
+if (( db_ready )); then
+    db_after=$db_unit
+    sed -i "s/^After=mariadb.service$/After=$db_unit/" "$units/cloud-core-live-backup.service"
+else
+    sed -i '/^After=mariadb.service$/d' "$units/cloud-core-live-backup.service"
+fi
 cat > "$units/cloud-core-panel.service" <<UNIT
 [Unit]
 Description=Cloud Core Panel isolated PHP-FPM master
-After=network.target mariadb.service
-Wants=mariadb.service
+After=network.target $db_after
 [Service]
 Type=simple
 RuntimeDirectory=cloud-core-panel-fpm
+BindReadOnlyPaths=$config/pma:/etc/phpmyadmin
 ExecStartPre=/usr/sbin/php-fpm$php -t -y $config/panel-fpm.conf
 ExecStart=/usr/sbin/php-fpm$php -F -y $config/panel-fpm.conf
 ExecReload=/bin/kill -USR2 \$MAINPID
@@ -370,14 +506,14 @@ WantedBy=timers.target
 TIMER
 chmod 0644 "$units/cloud-core-panel.service" "$units"/cloud-core-panel-backup.{service,timer}
 
-# phpMyAdmin has a different Unix identity, PHP pool, browser origin and login.
-unused "$phpdir/ccpma.conf" /etc/phpmyadmin/conf.d/99-cloud-core.php
-cat > "$phpdir/ccpma.conf" <<'PMAFPM'
+# The private phpMyAdmin pool shares the isolated master only. Its mount
+# namespace sees our private config, never a server-wide conf.d override.
+cat >> "$config/panel-fpm.conf" <<'PMAFPM'
 [ccpma]
 user = ccpma
 group = ccpma
-listen = /run/php/ccpma.sock
-listen.owner = www-data
+listen = /run/cloud-core-panel-fpm/ccpma.sock
+listen.owner = ccpweb
 listen.mode = 0600
 pm = ondemand
 pm.max_children = 4
@@ -388,15 +524,7 @@ php_admin_flag[display_errors] = off
 php_admin_flag[session.cookie_httponly] = on
 php_admin_flag[opcache.validate_permission] = on
 PMAFPM
-# Let the separate pool load only the distro configuration and this local override.
-for path in /etc/phpmyadmin /etc/phpmyadmin/conf.d /etc/phpmyadmin/config.inc.php; do
-    [[ ! -L $path ]] || fail 'Unexpected phpMyAdmin configuration link.'
-    if ! runuser -u ccpma -- test -r "$path" || { [[ -d $path ]] && ! runuser -u ccpma -- test -x "$path"; }; then
-        chgrp ccpma "$path"
-        if [[ -d $path ]]; then chmod 0750 "$path"; else chmod 0640 "$path"; fi
-    fi
-done
-grep -q 'conf.d' /etc/phpmyadmin/config.inc.php || fail 'This phpMyAdmin build needs a manual configuration review.'
+install -d -o root -g ccpma -m 0750 "$config/pma"
 {
     printf '%s\n' '<?php' "\$cfg['blowfish_secret'] = '$(openssl rand -hex 16)';"
     cat <<'PMA'
@@ -413,22 +541,24 @@ $cfg['AllowArbitraryServer'] = false;
 $cfg['TempDir'] = '/var/lib/cloud-core-pma';
 $cfg['VersionCheck'] = false;
 PMA
-} > /etc/phpmyadmin/conf.d/99-cloud-core.php
-chgrp ccpma /etc/phpmyadmin/conf.d/99-cloud-core.php
-chmod 0640 /etc/phpmyadmin/conf.d/99-cloud-core.php
-runuser -u ccpma -- "/usr/bin/php$php" -l /etc/phpmyadmin/conf.d/99-cloud-core.php >/dev/null
-"/usr/sbin/php-fpm$php" -t
+} > "$config/pma/config.inc.php"
+chgrp ccpma "$config/pma/config.inc.php"
+chmod 0640 "$config/pma/config.inc.php"
+"/usr/bin/php$php" -l "$config/pma/config.inc.php" >/dev/null
 "/usr/sbin/php-fpm$php" -t -y "$config/panel-fpm.conf"
 
-# Disable the stock welcome-page symlink created by this transaction.
-if [[ -L /etc/nginx/sites-enabled/default && $(readlink -f /etc/nginx/sites-enabled/default) == /etc/nginx/sites-available/default ]]; then
+# Only disable the distro sample symlink if APT just created it. Never
+# replace a previously configured public default, including on port 443.
+if (( !had_default && !had_nginx )) && [[ -L /etc/nginx/sites-enabled/default &&
+     $(readlink -f /etc/nginx/sites-enabled/default) == /etc/nginx/sites-available/default ]]; then
     unlink /etc/nginx/sites-enabled/default
 fi
-unused /etc/nginx/sites-enabled/* /etc/nginx/conf.d/*.conf
-# Ubuntu 22.04's Nginx predates ssl_reject_handshake. Unknown SNI gets a local dummy certificate.
-openssl req -x509 -newkey rsa:2048 -nodes -days 365 -subj /CN=unassigned.invalid \
-    -keyout "$config/reject.key" -out "$config/reject.crt" 2>/dev/null
-cat > /etc/nginx/conf.d/00-cloud-core.conf <<'NGINX'
+if [[ $web == new ]]; then
+    # A reject-only public default belongs on a newly provisioned Nginx only.
+    openssl req -x509 -newkey rsa:2048 -nodes -days 365 -subj /CN=unassigned.invalid \
+        -keyout "$config/reject.key" -out "$config/reject.crt" 2>/dev/null
+    unused /etc/nginx/conf.d/00-cloud-core.conf
+    cat > /etc/nginx/conf.d/00-cloud-core.conf <<'PUBLIC'
 server {
     listen 80 default_server;
     listen 443 ssl default_server;
@@ -440,6 +570,30 @@ server {
     ssl_protocols TLSv1.2 TLSv1.3;
     return 444;
 }
+PUBLIC
+    if ! grep -q . /proc/net/if_inet6 2>/dev/null || ! grep -qx 0 /proc/sys/net/ipv6/conf/all/disable_ipv6 2>/dev/null; then
+        sed -i '/^    listen \[::\]:/d' /etc/nginx/conf.d/00-cloud-core.conf
+    fi
+fi
+
+# A separate master uses the installed binary, private PID, sockets and temp
+# paths. No shared www-data worker can connect directly to the admin pool.
+cat > "$config/private-nginx.conf" <<'NGINX'
+user ccpweb;
+pid /run/cloud-core-web/nginx.pid;
+error_log stderr;
+worker_processes 1;
+events { worker_connections 512; }
+http {
+    include /etc/nginx/mime.types;
+    default_type application/octet-stream;
+    access_log off;
+    server_tokens off;
+    client_body_temp_path /run/cloud-core-web/body;
+    fastcgi_temp_path /run/cloud-core-web/fastcgi;
+    proxy_temp_path /run/cloud-core-web/proxy;
+    uwsgi_temp_path /run/cloud-core-web/uwsgi;
+    scgi_temp_path /run/cloud-core-web/scgi;
 server {
     listen 127.0.0.1:2087 default_server;
     server_name 127.0.0.1;
@@ -449,7 +603,7 @@ server {
     autoindex off;
     location = / { rewrite ^ /index.php last; }
     location = /index.php {
-        include fastcgi_params;
+        include /etc/nginx/fastcgi_params;
         fastcgi_param SCRIPT_FILENAME /opt/cloud-core-panel/index.php;
         fastcgi_read_timeout 390s;
         fastcgi_pass unix:/run/cloud-core-panel-fpm/ccpanel.sock;
@@ -472,21 +626,60 @@ server {
     location = / { rewrite ^ /index.php last; }
     location ~ ^/(index|url)\.php$ {
         try_files $uri =404;
-        include fastcgi_params;
+        include /etc/nginx/fastcgi_params;
         fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;
-        fastcgi_pass unix:/run/php/ccpma.sock;
+        fastcgi_pass unix:/run/cloud-core-panel-fpm/ccpma.sock;
     }
     location = /favicon.ico { try_files $uri =404; }
     location ~ ^/(js|themes)/[a-zA-Z0-9_./@-]+\.(js|css|jpg|gif|png|svg|ico|woff2?|ttf|map)$ { try_files $uri =404; }
     location / { return 404; }
 }
+}
 NGINX
-if ! grep -q . /proc/net/if_inet6 2>/dev/null || ! grep -qx 0 /proc/sys/net/ipv6/conf/all/disable_ipv6 2>/dev/null; then
-    sed -i '/^    listen \[::\]:/d' /etc/nginx/conf.d/00-cloud-core.conf
-fi
-nginx -t
+cat > "$units/cloud-core-web.service" <<'PRIVATEWEB'
+[Unit]
+Description=Cloud Core Panel private Nginx listeners
+After=network.target cloud-core-panel.service
+Wants=cloud-core-panel.service
+[Service]
+Type=simple
+RuntimeDirectory=cloud-core-web
+ExecStartPre=/usr/sbin/nginx -t -c /etc/cloud-core-panel/private-nginx.conf
+ExecStart=/usr/sbin/nginx -c /etc/cloud-core-panel/private-nginx.conf -g "daemon off;"
+ExecReload=/bin/kill -HUP $MAINPID
+KillSignal=SIGQUIT
+Restart=on-failure
+[Install]
+WantedBy=multi-user.target
+PRIVATEWEB
+chmod 0644 "$units/cloud-core-web.service"
 systemctl daemon-reload
-systemctl enable --now "php$php-fpm.service" cloud-core-panel.service nginx.service
+if [[ $web != private ]]; then
+    if ! nginx -t || ! nginx -T 2>/dev/null | awk '
+        /^# configuration file / { main=($4=="/etc/nginx/nginx.conf:") }
+        main && /^[ \t]*include[ \t]+\/etc\/nginx\/conf\.d\/\*\.conf[ \t]*;/ { configs=1 }
+        main && /^[ \t]*user[ \t]+www-data([ \t]|;)/ { owner=1 }
+        END { exit !(configs && owner) }'; then
+        web=private
+        say 'Public Nginx configuration is non-standard or failed validation. Keeping the existing server untouched.'
+    elif [[ $web == new ]]; then
+        systemctl enable --now nginx.service
+    elif ! systemctl is-active --quiet nginx.service; then
+        systemctl start nginx.service || web=private
+    fi
+fi
+if [[ $web == private ]]; then
+    if (( !had_nginx )); then systemctl disable nginx.service; fi
+    # Do not let the management helper write sites or reload someone else's server.
+    touch "$config/private-web-only"
+    say 'Private mode: panel and phpMyAdmin only. Public site deployment and Auto SSL are paused.'
+fi
+if ! systemctl is-active --quiet "php$php-fpm.service"; then
+    systemctl enable --now "php$php-fpm.service"
+fi
+systemctl enable --now cloud-core-panel.service cloud-core-web.service
+timers=(cloud-core-panel-backup.timer cloud-core-live-backup.timer)
+if [[ $web != private ]]; then
 # Check the same PHP -> sudo -> managed agent path used by the worker. Status does
 # not request certificates. Run before the renewal timer can take the agent lock.
 runuser -u ccpanel -- env -i CCP_DATA="$data" CCP_MANAGE=1 CCP_PYTHON=/usr/bin/python3 "/usr/bin/php$php" -r '
@@ -494,12 +687,13 @@ require "/opt/cloud-core-panel/modules/core.php";
 $status = panel_agent("ssl", ["payload"=>["op"=>"status"]]);
 if (($status["ready"] ?? false) !== true) exit(1);
 ' || fail 'The Auto SSL worker cannot reach a ready Certbot helper.'
-systemctl enable --now cloud-core-autossl.timer cloud-core-renew.timer cloud-core-panel-backup.timer cloud-core-live-backup.timer
-for unit in mariadb.service nginx.service "php$php-fpm.service" cloud-core-panel.service \
-    cloud-core-autossl.timer cloud-core-renew.timer cloud-core-panel-backup.timer cloud-core-live-backup.timer; do
+    timers+=(cloud-core-autossl.timer cloud-core-renew.timer)
+fi
+systemctl enable --now "${timers[@]}"
+for unit in "php$php-fpm.service" cloud-core-panel.service cloud-core-web.service "${timers[@]}"; do
     systemctl is-active --quiet "$unit" || fail "Inactive unit: $unit"
 done
-systemctl start cloud-core-autossl.service
+if [[ $web != private ]]; then systemctl start cloud-core-autossl.service; fi
 systemctl start cloud-core-panel-backup.service
 curl --noproxy '*' -fsS --retry 3 --retry-connrefused --max-time 15 http://127.0.0.1:2087/ |
     grep -F 'data-boot=' >/dev/null || fail 'The panel HTTP check failed.'
@@ -509,4 +703,9 @@ say 'Cloud Core Panel installed. Keep the listeners private and tunnel both port
 say 'ssh -N -L 127.0.0.1:2087:127.0.0.1:2087 -L 127.0.0.1:2088:127.0.0.1:2088 user@server'
 say 'Panel http://127.0.0.1:2087/ • phpMyAdmin http://localhost:2088/ (separate database login)'
 say 'Enable two-factor authentication and choose your panel ZIP schedule under Backups.'
-say 'Open SSL Certificates to review the agreement and authorize Auto SSL for new websites.'
+if [[ $web == private ]]; then
+    say 'Private web mode: existing public web server preserved. Public deployments and Auto SSL inactive.'
+else
+    say 'Open SSL Certificates to review the agreement and authorize Auto SSL for new websites.'
+fi
+if (( !db_ready )); then say 'SQLite only: existing database was left unmanaged.'; fi

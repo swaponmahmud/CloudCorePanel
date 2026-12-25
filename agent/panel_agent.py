@@ -1193,6 +1193,9 @@ def dispatch(request, manage=False):
         raise PanelError("Service restart not allowed.")
     if field == "payload" and not isinstance(request[field], dict):
         raise PanelError("Expected a management payload.")
+    if (action not in ("store", "mail", "ftp") and
+            os.path.lexists("/etc/cloud-core-panel/private-web-only")):
+        raise PanelError("Public web management is paused. Another service owns the web ports or the Nginx configuration needs review.")
     if action == "store":
         # Status and job polling must remain available while the worker holds the host lock.
         return store_operation(payload=request[field])

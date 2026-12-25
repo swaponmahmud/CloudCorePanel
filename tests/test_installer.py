@@ -77,11 +77,28 @@ class Installer(unittest.TestCase):
         for tag, user in (('FPM', 'ccpanel'), ('PMAFPM', 'ccpma')):
             fpm = block(tag)
             self.assertIn('user = ' + user, fpm)
-            self.assertIn('listen.owner = www-data', fpm)
+            self.assertIn('listen.owner = ccpweb', fpm)
             self.assertIn('listen.mode = 0600', fpm)
             self.assertIn('fastcgi_pass unix:' + re.search('listen = (.*)', fpm)[1], nginx)
         self.assertNotIn('CCP_MYSQL', block('PMAFPM'))
         self.assertIn('env[CCP_PHPMYADMIN_URL] = "http://localhost:2088/"', block('FPM'))
+
+    def test_coexistence(self):
+        self.assertNotIn('unused /etc/nginx/sites-enabled/*', TEXT)
+        self.assertNotIn('listen 80 ', block('NGINX'))
+        self.assertNotIn('listen 443 ', block('NGINX'))
+        self.assertIn('!had_default && !had_nginx', TEXT)
+        self.assertIn('BindReadOnlyPaths=$config/pma:/etc/phpmyadmin', TEXT)
+        self.assertNotIn('> /etc/phpmyadmin/', TEXT)
+        self.assertNotIn('> "$phpdir/', TEXT)
+        self.assertIn('Dpkg::Options::=--force-confold', TEXT)
+        self.assertIn('db_unit=mysql.service', TEXT)
+        self.assertIn('if [[ $db == new ]]; then', TEXT)
+        self.assertIn('@@global.partial_revokes', TEXT)
+        self.assertIn('if (( users && !shared_users ));', TEXT)
+        self.assertIn('if (( db_ready )); then', TEXT)
+        self.assertIn('Existing data left alone.', TEXT)
+        self.assertNotIn('DROP USER', TEXT)
 
     def test_database(self):
         self.assertIn('skip-networking', block('MYSQL'))
@@ -104,8 +121,9 @@ class Installer(unittest.TestCase):
         for kind in ('live-backup', 'renew', 'autossl'):
             for suffix in ('timer', 'service'):
                 self.assertTrue((ROOT / 'deploy' / f'cloud-core-{kind}.{suffix}').is_file())
-            self.assertIn('cloud-core-' + kind + '.timer', TEXT[TEXT.index('systemctl enable --now cloud-core-autossl'):].splitlines()[0])
-            self.assertIn('cloud-core-' + kind + '.timer', TEXT[TEXT.index('for unit in mariadb.service'):])
+            self.assertIn('cloud-core-' + kind + '.timer', TEXT[TEXT.index('timers=('):])
+        self.assertIn('systemctl enable --now "${timers[@]}"', TEXT)
+        self.assertIn('cloud-core-web.service "${timers[@]}"', TEXT)
         self.assertIn('/var/lib/cloud-core-certbot-logs', TEXT)
         self.assertIn('/var/lib/cloud-core-site-logs', TEXT)
         self.assertIn('cloud-core-panel-backup.timer', TEXT)
@@ -135,7 +153,7 @@ class Installer(unittest.TestCase):
         self.assertIn('runuser -u ccpanel -- env -i CCP_DATA="$data" CCP_MANAGE=1', TEXT)
         self.assertIn('panel_agent("ssl", ["payload"=>["op"=>"status"]])', TEXT)
         # Avoid caching a spurious missing timer alert during initial health checks.
-        self.assertLess(TEXT.index('systemctl enable --now cloud-core-autossl.timer'),
+        self.assertLess(TEXT.index('systemctl enable --now "${timers[@]}"'),
                         TEXT.index('systemctl start cloud-core-autossl.service'))
         self.assertNotIn('--agree-tos', TEXT + service + timer)
 
@@ -144,8 +162,8 @@ class Installer(unittest.TestCase):
         self.assertIn('-x /usr/bin/dig && -x /usr/sbin/ip', TEXT)
         self.assertIn('install -d -o root -g root -m 0755 /var/lib/cloud-core-acme', TEXT)
         self.assertIn('runuser -u www-data -- test -x /var/lib/cloud-core-acme/.well-known/acme-challenge', TEXT)
-        self.assertIn('listen [::]:80 default_server;', block('NGINX'))
-        self.assertIn('listen [::]:443 ssl default_server;', block('NGINX'))
+        self.assertIn('listen [::]:80 default_server;', block('PUBLIC'))
+        self.assertIn('listen [::]:443 ssl default_server;', block('PUBLIC'))
         self.assertIn('/proc/sys/net/ipv6/conf/all/disable_ipv6', TEXT)
         self.assertIn(r"sed -i '/^    listen \[::\]:/d'", TEXT)
 

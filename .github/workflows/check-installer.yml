@@ -6,6 +6,8 @@ on:
     paths:
       - install.sh
       - deploy/install-ubuntu.sh
+      - tests/ubuntu-coexist.sh
+      - tests/test_installer.py
       - tests/test_bootstrap.sh
       - .github/workflows/check-installer.yml
 
@@ -14,7 +16,7 @@ permissions: {}
 jobs:
   check:
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 6
     steps:
       - name: Check the published script and verify the release without installing
         shell: bash
@@ -26,3 +28,31 @@ jobs:
             curl --proto '=https' -fsS --retry 4 --retry-all-errors --max-time 40 "$base/$path" -o "$path"
           done
           bash tests/test_bootstrap.sh --online
+
+      - name: Validate installer and record the release digest
+        shell: bash
+        run: |
+          set -euo pipefail
+          sha256sum deploy/install-ubuntu.sh
+          git init -q
+          git fetch --quiet --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git archive FETCH_HEAD | tar -xf -
+          python3 -I -B tests/test_installer.py
+          python3 -I -m py_compile agent/panel_agent.py agent/ccp_live_backup.py
+
+  coexist:
+    # Only exercise the integration fixture on an ephemeral GitHub-hosted runner.
+    if: github.repository == 'swaponmahmud/CloudCorePanel' && github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Verify installation alongside an existing Nginx site
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          git init -q
+          git fetch --quiet --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          sudo install -d -m 0700 /root/ccp-ci
+          git archive FETCH_HEAD | sudo tar --no-same-owner --no-same-permissions -C /root/ccp-ci -xf -
+          sudo bash /root/ccp-ci/tests/ubuntu-coexist.sh
