@@ -4,15 +4,15 @@ A hosting workspace and host monitor with one administrator and restricted resel
 
 ## Ubuntu deployment
 
-On a fresh Ubuntu Server 24.04 VM with systemd, Universe, curl and sudo, take a snapshot and run this command in an interactive SSH session.
+Ubuntu Server 22.04 and 24.04 are supported. Back up your sites and databases, take a VM snapshot, and use an interactive SSH session with systemd, Universe, curl and sudo.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/swaponmahmud/CloudCorePanel/main/install.sh | sudo bash
 ```
 
-[Review the script](install.sh) or [check the installation options](INSTALL-UBUNTU.md#single-command-installation) first. This enables the App Store, application runtimes and local database user creation. GitHub credentials are not required. After setup, [connect through SSH](INSTALL-UBUNTU.md#3-connect-from-your-computer) and authorize Auto SSL once.
+[Review the script](install.sh) or [check the options](INSTALL-UBUNTU.md#single-command-installation) before starting. Compatible Ubuntu packages are reused and updated through APT. Missing packages are installed. No GitHub credentials are needed. The panel uses a private Nginx master and PHP pools on loopback ports 2087 and 2088. [Connect through SSH](INSTALL-UBUNTU.md#3-connect-from-your-computer) after setup.
 
-Read [INSTALL-UBUNTU.md](INSTALL-UBUNTU.md) for the fresh Ubuntu Server installer, isolated panel login, MariaDB setup and private phpMyAdmin. For a walkthrough of **Deployments**, see [DEPLOYMENTS.md](DEPLOYMENTS.md). Use a disposable VM first. The installer refuses existing hosting stacks. The Windows launcher continues to run in private mode.
+Use `sudo bash -s -- --dry-run` instead of `sudo bash` to preview the detected services. Existing sites and databases are not imported. On shared database hosts, application-user creation needs explicit opt-in. An incompatible public web stack keeps its ports and the installer starts the private panel without public deployments or Auto SSL. See [coexistence and limits](INSTALL-UBUNTU.md#existing-services) and [deployments](DEPLOYMENTS.md).
 
 ## Windows quick start
 

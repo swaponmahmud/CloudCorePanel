@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Cloud Core Panel • https://github.com/swaponmahmud/CloudCorePanel
-# Run from an interactive SSH session on a new Ubuntu Server VM.
+# Run from an interactive SSH session on Ubuntu Server.
 # Keep all actions in main so Bash must receive the complete function first.
 set +x
 set -Eeuo pipefail
@@ -9,8 +9,8 @@ export PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C
 unset CDPATH ENV BASH_ENV
 
 readonly repo=https://github.com/swaponmahmud/CloudCorePanel.git
-readonly revision=5a76e51628294826803e40311a4d144b9e54dce9
-readonly installer_sha256=303a0d077becaa25c7b33178f5e4ca2da42923d258987bb1f18f8fcfe4d48a4e
+readonly revision=1aa4efb26ff83e1c55509f2147462b12c8a9f0dc
+readonly installer_sha256=0c8945b4b22fe9a972feab9788612fe5a9a1708fecd0b6702a7763ad0e0b2f1e
 stage=''
 
 fail() {
@@ -28,7 +28,7 @@ cleanup() {
 check_host() {
     (( EUID == 0 )) || fail 'Run with sudo in an interactive SSH session.'
     [[ -f /etc/os-release && -d /run/systemd/system ]] ||
-        fail 'A fresh Ubuntu Server VM with systemd is required.'
+        fail 'Ubuntu Server with systemd is required.'
     # shellcheck disable=SC1091
     . /etc/os-release
     case "$ID:$VERSION_ID" in
@@ -38,19 +38,18 @@ check_host() {
     [[ -d /root && ! -L /root && $(stat -c %u /root) == 0 &&
         $(stat -c %a /root) =~ [0145][0145]$ ]] || fail 'Check ownership and permissions on /root.'
 
-    # Reject existing stacks before installing even the download tools.
+    # Existing public listeners belong to their applications. The pinned
+    # installer selects compatible server packages and checks their owners.
     local path
     for path in /opt/cloud-core-panel /etc/cloud-core-panel /var/lib/cloud-core-panel \
-        /usr/sbin/policy-rc.d /etc/nginx /etc/apache2 /var/lib/mysql /etc/phpmyadmin \
-        /etc/php/*/fpm /www/server/{panel,nginx,mysql,php,apache} \
-        /usr/local/{cpanel,psa,CyberCP,lsws,hestia,directadmin,ispconfig}; do
-        [[ ! -e $path && ! -L $path ]] || fail "Existing path $path. Use a fresh VM."
+        /usr/sbin/policy-rc.d /www/server/panel /usr/local/{cpanel,psa,CyberCP,hestia,directadmin,ispconfig}; do
+        [[ ! -e $path && ! -L $path ]] || fail "Existing panel or startup policy at $path. Inspect before continuing."
     done
     if command -v ss >/dev/null; then
         local listeners
         listeners=$(ss -H -ltn)
-        if grep -Eq ':(80|443|2087|2088|3306)[[:space:]]' <<<"$listeners"; then
-            fail 'A required port is already in use. Check TCP 80, 443, 2087, 2088 and 3306.'
+        if grep -Eq ':(2087|2088)[[:space:]]' <<<"$listeners"; then
+            fail 'Private panel ports 2087 and 2088 must be free. No service was stopped.'
         fi
     fi
 }
@@ -69,7 +68,7 @@ prepare_tools() {
         umask 022
         export DEBIAN_FRONTEND=noninteractive
         apt-get -o APT::Update::Error-Mode=any update
-        apt-get -y --no-install-recommends --no-remove install \
+        apt-get -y -o Dpkg::Options::=--force-confold --no-install-recommends --no-remove install \
             ca-certificates git python3 openssl iproute2 debconf util-linux sudo
     )
 }
@@ -100,7 +99,7 @@ main() {
             printf '%s\n' 'Cloud Core Panel v0.6.0 | Ubuntu Server 22.04 / 24.04' \
                 '  --verify   Download and verify the pinned public release without installing.' \
                 '  --dry-run  Verify the release and check this host without installing packages.' \
-                '  --install  Full interactive installation on a fresh VM (default).'
+                '  --install  Reuse compatible services and install missing packages (default).'
             return 0 ;;
         --verify)
             command -v git >/dev/null || fail 'Install git to use --verify.'
@@ -127,7 +126,7 @@ main() {
 
     bash "$stage/deploy/install-ubuntu.sh" --dry-run "${features[@]}"
     if [[ $mode == --dry-run ]]; then return 0; fi
-    printf '%s\n' 'Full installation on this host. Use a fresh VM with a snapshot.' \
+    printf '%s\n' 'Existing packages may be updated. Back up sites and databases before proceeding.' \
         'To cancel before setup, press Ctrl+C at the administrator prompt.'
     bash "$stage/deploy/install-ubuntu.sh" --install "${features[@]}" </dev/tty
 }

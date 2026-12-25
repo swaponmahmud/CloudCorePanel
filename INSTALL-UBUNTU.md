@@ -1,20 +1,36 @@
-# Cloud Core Panel on a fresh Ubuntu server
+# Cloud Core Panel on Ubuntu Server
 
-The installer targets **Ubuntu Server 22.04 or 24.04 with systemd**. Use a fresh, dedicated virtual machine. Capture a VM snapshot first and keep SSH and console access available. Existing hosting stacks, panel directories, database files, active listeners or conflicting service accounts stop the installer. Use the manual guides for an existing server. This script is a first installation, with no upgrade or uninstall mode.
+The installer supports **Ubuntu Server 22.04 and 24.04 with systemd**, including hosts with compatible Ubuntu packages. It performs a first Cloud Core Panel installation. It will not overwrite an earlier panel, take over a competing hosting panel or reset database credentials. Take a VM snapshot and independent site and database backups first. Plan a maintenance window for package updates.
 
 ### Single-command installation
 
-Use a **fresh Ubuntu Server 24.04 LTS VM** with systemd, Ubuntu Universe, curl and sudo. Take a snapshot and open an interactive SSH terminal. The same installer supports Ubuntu 22.04. Keep existing aaPanel or production servers separate.
+Use an interactive SSH session with sudo, curl and Ubuntu Universe. Start with a non-installing check on a shared host.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/swaponmahmud/CloudCorePanel/main/install.sh | sudo bash -s -- --dry-run
+```
+
+Check the reported web and database modes, then install using the same public link.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/swaponmahmud/CloudCorePanel/main/install.sh | sudo bash
 ```
 
-The [bootstrap](install.sh) fetches the public v0.6.0 release at [5a76e51](https://github.com/swaponmahmud/CloudCorePanel/commit/5a76e51628294826803e40311a4d144b9e54dce9), checks the commit and installer SHA-256, then performs the host checks and full installation with `--app-users --store --apps`. This includes the global MariaDB `CREATE USER` permission described below. Missing bootstrap tools can be installed from the configured APT sources. The release needs no GitHub token. Enter the panel username and password at the terminal prompts. Use a unique 16-character password.
+The [bootstrap](install.sh) checks a pinned commit and the SHA-256 of the installer before running it. The default flags are `--app-users --store --apps`. Shared database servers receive limited permissions by default. Enter the administrator name and a unique 16-character password at the terminal prompts. No GitHub credentials are needed.
 
 To inspect the script first, open [install.sh](install.sh). To verify just the download on a machine with Git and CA certificates, replace `sudo bash` with `bash -s -- --verify`. For host checks only, replace it with `sudo bash -s -- --dry-run`. Dry run requires the prerequisite tools and does not install packages.
 
-On success, **skip steps 1 and 2** and continue with [the SSH tunnel](#3-connect-from-your-computer). The server panel stays on loopback port 2087 and phpMyAdmin on 2088. Authorize Auto SSL in SSL Certificates after login. After a partial installation, inspect the error and restore the pre-install snapshot before retrying.
+On success, **skip steps 1 and 2** and continue with [the SSH tunnel](#3-connect-from-your-computer). After a partial installation, inspect the error and restore your pre-install snapshot before retrying.
+
+## Existing services
+
+- **Package selection.** The installer lists installed and missing packages. It simulates targeted installation using configured APT sources with removals disabled. It requests updates for the named packages and installs missing dependencies while keeping local conffiles on conflicts. It does not run a full system upgrade. Held packages, unavailable candidates and unsafe transactions may block setup. Updated binaries in existing services may need a later maintenance restart.
+- **Configuration backup.** Existing nginx, apache2, mysql, php and phpmyadmin configuration directories are archived with a package list in a root-only `/var/backups/ccp-preinstall.*` directory. Protect these archives. Back up site content and database data separately.
+- **Web: reuse.** An active compatible Ubuntu Nginx continues to serve its existing vhosts. The installer preserves existing sites, pools and the default symlink. The same Nginx binary runs a separate `cloud-core-web.service` with its own configuration, PID, system user and loopback sockets. The panel and phpMyAdmin use their own PHP pools and private phpMyAdmin configuration. Existing content is not automatically imported.
+- **Web: new.** If no existing web server is detected, the installer provisions Nginx with a reject-only default for unassigned hostnames.
+- **Web: private.** If another service handles 80/443, or public Nginx is inactive or incompatible, the panel remains available through SSH. Public deployments and Auto SSL are paused. Check `/etc/cloud-core-panel/private-web-only` and resolve the public server arrangement before enabling website management. Existing stopped PHP pools are not automatically started.
+- **Database.** A new installation uses MariaDB with networking disabled. With an existing distro MySQL or MariaDB, the installer leaves TCP and authentication settings alone. It checks the local root socket at `/run/mysqld/mysqld.sock`, write access, and the absence of conflicting `ccp_service` users and `ccp_` schemas. It provisions a restricted service identity only when these checks pass. If the service is inaccessible, foreign, read-only or has a namespace collision, the panel starts with SQLite and leaves the old data alone. No previous database is imported.
+- **Blocking conflicts.** Keep ports 2087 and 2088 free. Previous Cloud Core installations, other panel managers, unsafe privileged paths, an existing package startup policy or incompatible APT transactions require separate review. Do not delete production files to pass these checks.
 
 ## 1. Prepare the release
 
@@ -28,7 +44,7 @@ bash -n deploy/install-ubuntu.sh
 bash deploy/install-ubuntu.sh --dry-run --app-users --store --apps
 ```
 
-Check the proposed changes. Ports 80 and 443 will serve hosted sites. The panel and phpMyAdmin bind exclusively to IPv4 loopback. MariaDB uses a local Unix socket. The installer leaves SSH and firewall rules unchanged. Review inbound rules for your own domains and administrative network.
+Check the proposed changes. The panel and phpMyAdmin bind exclusively to IPv4 loopback. SSH and firewall rules are unchanged. Review inbound rules for any domains you plan to publish.
 
 ## 2. Install
 
@@ -42,8 +58,9 @@ Choose a new administrator username and enter a unique password twice. The insta
 
 | Option | Effect |
 | --- | --- |
-| `--install` | Installs Nginx, PHP-FPM, CLI, PHP modules, MariaDB, phpMyAdmin, Git, Certbot, DNS tools and timers. Creates the panel administrator and sets up a private database connection. |
-| `--app-users` | Allows the panel to create local database users for applications and WordPress. Grants the service user global `CREATE USER`, plus `CREATE`, `SELECT`, `INSERT`, `UPDATE`, `DELETE`, `ALTER`, `INDEX` and `DROP` with grant authority inside the literal `ccp_` namespace. Reserve this option for a dedicated server. Without it the service receives only `CREATE` and `SELECT` inside that namespace. |
+| `--install` | Reuses matching Ubuntu packages, installs missing components, creates the panel administrator and connects to a compatible database when possible. |
+| `--app-users` | Allow local application users on a newly provisioned database. This grants global `CREATE USER` plus rights with grant authority inside the `ccp_` namespace. Without it the service receives only `CREATE` and `SELECT` in that namespace. |
+| `--shared-app-users` | Manual installation only. Add alongside `--app-users` to explicitly grant the global account-management privilege on a reused database. Avoid this on shared servers. WordPress provisioning requires app users. |
 | `--store` | Enables the [Ubuntu App Store](STORE-UBUNTU.md), including package installation, upgrades and removal subject to the store safeguards. |
 | `--apps` | Installs Ubuntu's Node.js, Gunicorn and Python venv packages. Check their versions against your applications. Deploy Go services as compiled Linux executables. |
 
@@ -63,19 +80,21 @@ ssh -N -L 127.0.0.1:2087:127.0.0.1:2087 -L 127.0.0.1:2088:127.0.0.1:2088 user@se
 
 ## 4. Verify and operate
 
-The installer checks PHP syntax, the MariaDB service identity through PDO, Nginx and PHP-FPM configurations, the backup and Auto SSL workers, timer states and local HTTP responses. A read-only status request verifies that the panel user can reach the installed certificate helper through its restricted sudo rule. Verify the end-to-end behavior in a staging VM before using production data.
+The installer checks PHP syntax, the private Nginx and PHP-FPM services, selected timers and local HTTP responses. When database administration is available it also tests the service identity over PDO. Check the relevant services for your web and database modes.
 
 ```sh
-sudo nginx -t
-sudo systemctl status cloud-core-panel.service nginx.service mariadb.service
+sudo nginx -t -c /etc/cloud-core-panel/private-nginx.conf
+sudo systemctl status cloud-core-panel.service cloud-core-web.service
 sudo systemctl list-timers 'cloud-core-*'
 sudo ss -ltn
 sudo journalctl -u cloud-core-panel.service -u cloud-core-autossl.service -u cloud-core-renew.service -u cloud-core-live-backup.service
 ```
 
-In **Databases → MySQL** run **Sync all**, then create a test database and verify it via phpMyAdmin.
+When database provisioning is available, run **Databases → MySQL → Sync all**. Verify a test database using an authorized application login. Do not use the panel admin password for phpMyAdmin.
 
 ### Enable Auto SSL for new websites
+
+These steps require public Nginx management. In private web mode the SSL timers remain off.
 
 1. Point the domain's public A and any AAAA records to this server. Do the same for the optional `www` alias. Allow HTTP on port 80 for certificate validation and HTTPS on port 443 for every published address. The installer adds IPv6 default listeners when IPv6 is enabled. The panel and phpMyAdmin remain on IPv4 loopback.
 2. The helper checks DNS through the server's resolver with `dig` from `bind9-dnsutils` and inspects network interfaces with `ip` from `iproute2`. For a server behind NAT, have the host administrator create `/etc/cloud-core-panel/ssl-public-ips` as a regular file owned by root with mode 0600. Enter one public IP per line. Lines starting with `#` are comments. List only addresses that forward ports 80 and 443 to this host. Check each forwarding rule from outside the network.
@@ -95,7 +114,7 @@ In **Databases → MySQL** run **Sync all**, then create a test database and ver
 | `cloud-core-autossl.timer` | Starts the `ccpanel` worker after boot and about a minute after each completed run. The worker processes due jobs, including retries. |
 | `cloud-core-renew.timer` | Checks existing certificate lineages twice a day with randomized delay |
 | `cloud-core-panel-backup.timer` | Runs the [private ZIP worker](BACKUPS.md) every 15 minutes. Choose the daily schedule in **Backups**. |
-| `cloud-core-live-backup.timer` | Daily live website and MariaDB backup at approximately 03:40 server time, stored in `/var/backups/cloud-core-panel`. Check the journal and test recovery. |
+| `cloud-core-live-backup.timer` | Daily backups of panel-managed sites and databases around 03:40 server time in `/var/backups/cloud-core-panel`. Other databases and sites need their own backups. |
 
 Keep separate protected off-host copies, including host configuration and certificates. Check storage capacity and perform a restore rehearsal before placing the server in service.
 
