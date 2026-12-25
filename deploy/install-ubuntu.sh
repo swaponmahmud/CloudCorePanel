@@ -240,6 +240,33 @@ value = sys.stdin.buffer.read().decode("utf-8")
 sys.exit(0 if 6 <= len(value) <= 16 and "\r" not in value and "\n" not in value else 1)
 ' || fail 'The administrator password must contain 6–16 UTF-8 characters.'
 
+# A MySQL package post-install hook can narrow /run/mysqld to 0700 when
+# upgrading a running daemon. Preserve the original access on that directory
+# only. Never follow a symlink, change owners or open up a restricted host.
+socket_parent=''
+if [[ ( $db == mysql || $db == mariadb ) && -S $socket &&
+      -d /run/mysqld && ! -L /run/mysqld ]]; then
+    socket_parent=$(stat -c '%d:%i:%u:%g:%a' /run/mysqld)
+fi
+restore_socket_parent() {
+    [[ -n $socket_parent && -d /run/mysqld ]] || return 0
+    /usr/bin/python3 -I - "$socket_parent" <<'PY'
+import os, stat, sys
+dev, ino, uid, gid, mode = sys.argv[1].split(':')
+fd = os.open('/run/mysqld', os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+try:
+    st = os.fstat(fd)
+    if ((st.st_dev, st.st_ino, st.st_uid, st.st_gid) == tuple(map(int, (dev, ino, uid, gid)))
+            and stat.S_IMODE(st.st_mode) == 0o700 and mode in ('755', '751', '750', '711', '710')
+            and 'system.posix_acl_access' not in os.listxattr(fd)):
+        os.fchmod(fd, int(mode, 8))
+        print('Restored the original MySQL socket directory mode after package setup.')
+finally:
+    os.close(fd)
+PY
+    socket_parent=''
+}
+
 policy_ours=0
 restore_policy() {
     if ((policy_ours)) && [[ -f $policy && ! -L $policy ]] && cmp -s "$policy" "$config/no-start"; then
@@ -250,6 +277,7 @@ restore_policy() {
 cleanup() {
     local code=$?
     restore_policy
+    restore_socket_parent
     if ((code)); then
         printf 'Install incomplete. Review the failed step and restore the pre-install snapshot before retrying.\n' >&2
     fi
@@ -300,6 +328,7 @@ DEBCONF
 fi
 (umask 022; apt-get -y -o Dpkg::Options::=--force-confold --no-install-recommends --no-remove install "${packages[@]}")
 restore_policy
+restore_socket_parent
 unused "$policy"
 [[ -f /usr/share/phpmyadmin/index.php && -d /etc/phpmyadmin && ! -L /etc/phpmyadmin && -d /etc/nginx/conf.d && -d $phpdir ]] ||
     fail 'Unexpected package layout. Check the Ubuntu repositories.'
@@ -371,6 +400,10 @@ MYSQL
     (( db_ready )) || fail 'Could not initialize the new MariaDB socket.'
 elif [[ $db != external ]]; then
     probe_db
+    if (( db_ready )) && ! runuser -u ccpanel -- test -w "$socket"; then
+        say "The database socket is restricted to its current users. Keeping its permissions intact."
+        db_ready=0
+    fi
 fi
 if (( db_ready )); then
     db_secret="Aa7!$(openssl rand -hex 30)"

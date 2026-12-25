@@ -51,7 +51,7 @@ if [[ -x /usr/sbin/mysqld && ! -e /run/mysqld/mysqld.sock ]] && ! systemctl is-a
     /usr/sbin/mysqld "${mysql_opts[@]}" --daemonize --skip-networking --mysqlx=OFF \
         --socket=/run/mysqld/mysqld.sock --pid-file="$dir/test.pid" --secure-file-priv=NULL || { tail -n 10 "$dir/test.log"; exit 1; }
     sql=(/usr/bin/mysql --no-defaults --protocol=socket --socket=/run/mysqld/mysqld.sock --user=root -N -B)
-    namei -l /run/mysqld/mysqld.sock
+    socket_mode=$(stat -c '%a:%u:%g' /run/mysqld)
     "${sql[@]}" -e 'CREATE DATABASE existing_app; CREATE TABLE existing_app.inventory(id INT); INSERT INTO existing_app.inventory VALUES (42);'
 fi
 features=(--app-users --apps --store)
@@ -70,6 +70,7 @@ if ! bash deploy/install-ubuntu.sh --install "${features[@]}" --admin-file /root
 fi
 
 if (( mysql_fixture )); then
+    [[ $(stat -c '%a:%u:%g' /run/mysqld) == "$socket_mode" ]]
     [[ $("${sql[@]}" -e 'SELECT id FROM existing_app.inventory') == 42 ]]
     [[ $("${sql[@]}" -e "SELECT COUNT(*) FROM mysql.user WHERE User='ccp_service' AND Host='localhost' AND Create_user_priv='N'") == 1 ]]
     echo 'Reused MySQL over local socket, kept application data and restricted grants.'
