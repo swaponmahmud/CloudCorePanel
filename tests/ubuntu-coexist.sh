@@ -43,13 +43,13 @@ fi
 mysql_fixture=0
 if [[ -x /usr/sbin/mysqld && ! -e /run/mysqld/mysqld.sock ]] && ! systemctl is-active --quiet mysql.service; then
     mysql_fixture=1
-    dir=$(mktemp -d /var/lib/ccp-ci-mysql.XXXXXXXX)
+    dir=$(mktemp -d /var/lib/mysql/ccp-ci-mysql.XXXXXXXX)
     chown mysql:mysql "$dir"
     if [[ ! -d /run/mysqld ]]; then install -d -o mysql -g mysql /run/mysqld; fi
     mysql_opts=(--no-defaults --user=mysql --datadir="$dir" --log-error="$dir/test.log")
-    /usr/sbin/mysqld "${mysql_opts[@]}" --initialize-insecure
+    /usr/sbin/mysqld "${mysql_opts[@]}" --initialize-insecure || { tail -n 10 "$dir/test.log"; exit 1; }
     /usr/sbin/mysqld "${mysql_opts[@]}" --daemonize --skip-networking --mysqlx=OFF \
-        --socket=/run/mysqld/mysqld.sock --pid-file="$dir/test.pid" --secure-file-priv=NULL
+        --socket=/run/mysqld/mysqld.sock --pid-file="$dir/test.pid" --secure-file-priv=NULL || { tail -n 10 "$dir/test.log"; exit 1; }
     sql=(/usr/bin/mysql --no-defaults --protocol=socket --socket=/run/mysqld/mysqld.sock --user=root -N -B)
     "${sql[@]}" -e 'CREATE DATABASE existing_app; CREATE TABLE existing_app.inventory(id INT); INSERT INTO existing_app.inventory VALUES (42);'
 fi
