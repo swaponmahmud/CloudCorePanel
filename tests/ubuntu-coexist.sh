@@ -54,12 +54,15 @@ if [[ -x /usr/sbin/mysqld && ! -e /run/mysqld/mysqld.sock ]] && ! systemctl is-a
     socket_mode=$(stat -c '%a:%u:%g' /run/mysqld)
     "${sql[@]}" -e 'CREATE DATABASE existing_app; CREATE TABLE existing_app.inventory(id INT); INSERT INTO existing_app.inventory VALUES (42);'
 fi
+# Check the public listener owner on this disposable runner before both plans.
+systemctl is-active nginx.service
+ss -H -ltnp '( sport = :80 or sport = :443 or sport = :18080 )'
 # Run the exact public entry point with stdin reserved for the script.
 bash -s -- --dry-run < install.sh | tee /root/ccp-ci/bootstrap-plan
-grep -F 'Web: reuse' /root/ccp-ci/bootstrap-plan
 features=(--app-users --apps --store)
 bash deploy/install-ubuntu.sh --dry-run "${features[@]}" | tee /root/ccp-ci/plan
 grep -F 'Web: reuse' /root/ccp-ci/plan
+grep -F 'Web: reuse' /root/ccp-ci/bootstrap-plan
 test ! -e /etc/cloud-core-panel
 umask 077
 { printf 'ciadmin\n'; openssl rand -hex 8; } > /root/ccp-ci/test-admin
