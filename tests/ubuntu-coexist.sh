@@ -3,6 +3,16 @@
 set -Eeuo pipefail
 [[ $EUID == 0 && $0 == /root/ccp-ci/tests/ubuntu-coexist.sh && -d /home/runner/work ]] || exit 2
 cd /root/ccp-ci
+# GitHub's disposable image grants its runner write access to /opt for build tools.
+# Normalize the parent directory in this fixture only. Never weaken the host guard.
+[[ -f /imagegeneration/imagedata.json || -d /opt/hostedtoolcache ]] || exit 2
+for d in /opt /usr/local /usr/local/lib /var/www /var/backups /etc/sudoers.d /etc/systemd/system /usr/sbin; do
+    if [[ -d $d && ! -L $d ]]; then
+        stat -c '%n %a %U:%G' "$d"
+        chown root:root "$d"
+        chmod go-w "$d"
+    fi
+done
 export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l
 apt-get -qq update
 apt-get -y -qq --no-install-recommends install nginx > /root/ccp-ci/apt-fixture.log
