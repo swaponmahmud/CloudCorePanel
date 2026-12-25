@@ -45,12 +45,13 @@ if [[ -x /usr/sbin/mysqld && ! -e /run/mysqld/mysqld.sock ]] && ! systemctl is-a
     mysql_fixture=1
     dir=$(mktemp -d /var/lib/mysql/ccp-ci-mysql.XXXXXXXX)
     chown mysql:mysql "$dir"
-    if [[ ! -d /run/mysqld ]]; then install -d -o mysql -g mysql /run/mysqld; fi
+    if [[ ! -d /run/mysqld ]]; then install -d -m 0755 -o mysql -g mysql /run/mysqld; fi
     mysql_opts=(--no-defaults --user=mysql --datadir="$dir" --log-error="$dir/test.log")
     /usr/sbin/mysqld "${mysql_opts[@]}" --initialize-insecure || { tail -n 10 "$dir/test.log"; exit 1; }
     /usr/sbin/mysqld "${mysql_opts[@]}" --daemonize --skip-networking --mysqlx=OFF \
         --socket=/run/mysqld/mysqld.sock --pid-file="$dir/test.pid" --secure-file-priv=NULL || { tail -n 10 "$dir/test.log"; exit 1; }
     sql=(/usr/bin/mysql --no-defaults --protocol=socket --socket=/run/mysqld/mysqld.sock --user=root -N -B)
+    namei -l /run/mysqld/mysqld.sock
     "${sql[@]}" -e 'CREATE DATABASE existing_app; CREATE TABLE existing_app.inventory(id INT); INSERT INTO existing_app.inventory VALUES (42);'
 fi
 features=(--app-users --apps --store)
@@ -59,7 +60,14 @@ grep -F 'Web: reuse' /root/ccp-ci/plan
 test ! -e /etc/cloud-core-panel
 umask 077
 { printf 'ciadmin\n'; openssl rand -hex 8; } > /root/ccp-ci/test-admin
-bash deploy/install-ubuntu.sh --install "${features[@]}" --admin-file /root/ccp-ci/test-admin
+if ! bash deploy/install-ubuntu.sh --install "${features[@]}" --admin-file /root/ccp-ci/test-admin; then
+    if (( mysql_fixture )); then
+        namei -l /run/mysqld/mysqld.sock
+        "${sql[@]}" -e "SELECT user,host,plugin,account_locked FROM mysql.user WHERE User='ccp_service'"
+        journalctl -u cloud-core-web.service -u cloud-core-panel.service -n 10 --no-pager
+    fi
+    exit 1
+fi
 
 if (( mysql_fixture )); then
     [[ $("${sql[@]}" -e 'SELECT id FROM existing_app.inventory') == 42 ]]

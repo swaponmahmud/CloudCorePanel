@@ -392,7 +392,17 @@ require "/opt/cloud-core-panel/modules/mysql.php";
 putenv("CCP_MYSQL_DSN=mysql:unix_socket=/run/mysqld/mysqld.sock;charset=utf8mb4");
 putenv("CCP_MYSQL_USER=ccp_service");
 putenv("CCP_MYSQL_PASSWORD=".trim(fgets(STDIN)));
-if (ccp_mysql_connect()->query("SELECT CURRENT_USER()")->fetchColumn() !== "ccp_service@localhost") exit(1);
+try {
+    if (ccp_mysql_connect()->query("SELECT CURRENT_USER()")->fetchColumn() !== "ccp_service@localhost") exit(1);
+} catch (RuntimeException $e) {
+    try {
+        new PDO(getenv("CCP_MYSQL_DSN"), getenv("CCP_MYSQL_USER"), getenv("CCP_MYSQL_PASSWORD"));
+    } catch (PDOException $dbError) {
+        fprintf(STDERR, "Panel socket test failed (driver code %d, socket writable: %s).\n",
+            $dbError->errorInfo[1] ?? 0, is_writable("/run/mysqld/mysqld.sock") ? "yes" : "no");
+    }
+    exit(1);
+}
 '
 else
     say 'Database provisioning skipped: existing socket, root access or ccp_ namespace not available. Existing data left alone.'
