@@ -100,6 +100,7 @@ if [[ -n $credentials ]]; then
     [[ -f $credentials && $(stat -c '%a' -- "$credentials") =~ ^(400|600)$ && $(stat -c '%s' -- "$credentials") -le 256 ]] ||
         fail 'The administrator file must be a small regular root-owned file with mode 0400 or 0600.'
 fi
+visudo -c -q || fail 'Existing sudoers validation failed. Check sudo visudo -c before installation.'
 # Reserve only panel-owned files and identities. Never adopt an old panel install.
 unused "$panel" "$helpers" "$data" "$config" "$policy" /etc/sudoers.d/cloud-core-panel /var/www/cloud-core-panel \
     /etc/cloud-core-certs /var/lib/cloud-core-{acme,certbot,store,pma,site-logs,certbot-logs} /var/log/cloud-core-{certbot,sites} /etc/cloud-core-store \
@@ -161,7 +162,7 @@ if installed mysql-server || installed mysql-server-8.0 || installed mysql-commu
     for package in mysql-server mysql-server-8.0 mysql-client mysql-client-8.0; do
         if installed "$package"; then db_packages+=("$package"); fi
     done
-    if ! installed mysql-community-server; then db_packages+=(mysql-client); fi
+    if ! installed mysql-community-server && ! installed mysql-client; then db_packages+=(mysql-client); fi
 elif installed mariadb-server || installed mariadb-server-10.6; then
     db=mariadb
 elif [[ -e $socket || -e /usr/sbin/mysqld || -e /usr/sbin/mariadbd ]] ||
@@ -258,6 +259,7 @@ exec 9>/run/cloud-core-installer.lock
 flock -n 9 || fail 'An installation is already in progress.'
 unused "$config" "$policy"
 trap cleanup EXIT
+trap 'printf "Installer failed at line %s. Check the preceding error.\n" "$LINENO" >&2' ERR
 export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l
 # Snapshot configuration only. This does not replace an external database backup.
 save_paths=()

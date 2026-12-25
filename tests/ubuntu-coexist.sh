@@ -13,6 +13,8 @@ for d in /opt /usr/local /usr/local/lib /var/www /var/backups /etc/sudoers.d /et
         chmod go-w "$d"
     fi
 done
+# Ubuntu's visudo -c rejects the runner image's nonstandard file mode.
+if [[ -f /etc/sudoers.d/runner && ! -L /etc/sudoers.d/runner ]]; then chmod 0440 /etc/sudoers.d/runner; fi
 export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l
 apt-get -qq update
 apt-get -y -qq --no-install-recommends install nginx > /root/ccp-ci/apt-fixture.log
